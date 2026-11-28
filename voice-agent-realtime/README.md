@@ -1,4 +1,4 @@
-# Voice_Agent_Realtime
+# voice-agent-realtime
 
 一个基于 Azure OpenAI / Azure AI Foundry Realtime API 的浏览器语音助手示例，支持：
 

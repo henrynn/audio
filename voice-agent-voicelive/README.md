@@ -1,4 +1,4 @@
-# Voice_Agent_VoiceLive
+# voice-agent-voicelive
 
 一个运行在 Windows 本机上的 Azure Voice Live 助手项目，提供浏览器控制台和本地 Python 助手两套协同能力。界面名称为 Nebula PC Assistant，项目侧重本地设备控制、摄像头理解，以及中文语音指令联动。
 
