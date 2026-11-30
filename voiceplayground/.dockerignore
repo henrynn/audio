@@ -1,0 +1,15 @@
+.env
+.env.*
+data/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+**/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+backend/tests/
+docs/
+scripts/
+.git/
+deploy/*.local.*

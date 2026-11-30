@@ -1,0 +1,120 @@
+[
+  {
+    "id": "tts_en",
+    "name": "English (TTS, ~11s)",
+    "file": "tts_en.wav",
+    "language": "en-US",
+    "reference": "Welcome to the speech playground. Today we compare several transcription models on the same recording. Accuracy and latency both matter when you build a voice assistant.",
+    "translations": {
+      "zh-Hans": "欢迎来到语音实验场。今天我们在同一段录音上比较几种转写模型。在构建语音助手时，准确率和延迟都很重要。"
+    }
+  },
+  {
+    "id": "tts_zh",
+    "name": "中文 (TTS, ~13s)",
+    "file": "tts_zh.wav",
+    "language": "zh-CN",
+    "reference": "今天天气很好，我们一起去公园散步吧。语音识别技术可以把声音转换成文字，广泛用于会议记录和智能客服。",
+    "translations": {
+      "en": "The weather is nice today, let's go for a walk in the park together. Speech recognition technology can convert sound into text and is widely used in meeting minutes and intelligent customer service."
+    }
+  },
+  {
+    "id": "tts_mixed",
+    "name": "中英混说 (TTS, ~10s)",
+    "file": "tts_mixed.wav",
+    "language": "zh-CN",
+    "reference": "我们下午三点开一个 meeting，讨论一下 Azure Speech 的 latency 问题，然后再看看 MAI Transcribe 的效果。",
+    "translations": {
+      "en": "We have a meeting at three this afternoon to discuss the latency issue of Azure Speech, and then take a look at how MAI Transcribe performs."
+    }
+  },
+  {
+    "id": "fleurs_zh_set",
+    "name": "FLEURS 中文 · 8 sentences (~78s)",
+    "file": "fleurs/zh_set.wav",
+    "language": "zh-CN",
+    "reference": "“这并不是告别。这是一个篇章的结束，也是新篇章的开始。”钙、钾等元素属于金属，银和金等元素当然也是金属。科学家们可以得出结论，暗物质对其他暗物质的影响方式与普通物质相同。大多数现代科研望远镜都是巨型设施，位于大气条件优良的偏远地区。Scotturb 403 路公共汽车定期发车前往辛特拉 (Sintra)，在罗卡角停靠。这里几乎都是沙滩，游泳很安全，大部分地方都有新西兰圣诞树的树荫。当所有可用的资源在一个组织的职能部门之间得到有效利用时，创造力和独创性就会发生。他随后被转送到剑桥的阿登布鲁克医院。",
+    "translations": {
+      "en": "\"This is not going to be goodbye. This is the closing of one chapter and the opening of a new one.\" Elements like calcium and potassium are considered metals. Of course, there are also metals like silver and gold. The scientists were able to conclude that the dark matter affect other dark matter in the same way regular matter does. Most modern research telescopes are enormous facilities in remote areas with favorable atmospheric conditions. Scotturb Bus 403 travels regularly to Sintra, stopping at Cabo da Roca. They are almost all sandy beaches with safe swimming, and most have shade provided by pohutukawa trees. When all available resources are effectively used across the functional departments of an organization, creativity and ingenuity can transpire. He was subsequently relocated to Addenbrooke's Hospital in Cambridge."
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_en_set",
+    "name": "FLEURS English · 8 sentences (~73s)",
+    "file": "fleurs/en_set.wav",
+    "language": "en-US",
+    "reference": "\"This is not going to be goodbye. This is the closing of one chapter and the opening of a new one.\" Elements like calcium and potassium are considered metals. Of course, there are also metals like silver and gold. The scientists were able to conclude that the dark matter affect other dark matter in the same way regular matter does. Most modern research telescopes are enormous facilities in remote areas with favorable atmospheric conditions. Scotturb Bus 403 travels regularly to Sintra, stopping at Cabo da Roca. They are almost all sandy beaches with safe swimming, and most have shade provided by pohutukawa trees. When all available resources are effectively used across the functional departments of an organization, creativity and ingenuity can transpire. He was subsequently relocated to Addenbrooke's Hospital in Cambridge.",
+    "translations": {
+      "zh-Hans": "“这并不是告别。这是一个篇章的结束，也是新篇章的开始。”钙、钾等元素属于金属，银和金等元素当然也是金属。科学家们可以得出结论，暗物质对其他暗物质的影响方式与普通物质相同。大多数现代科研望远镜都是巨型设施，位于大气条件优良的偏远地区。Scotturb 403 路公共汽车定期发车前往辛特拉 (Sintra)，在罗卡角停靠。这里几乎都是沙滩，游泳很安全，大部分地方都有新西兰圣诞树的树荫。当所有可用的资源在一个组织的职能部门之间得到有效利用时，创造力和独创性就会发生。他随后被转送到剑桥的阿登布鲁克医院。"
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_zh_1906",
+    "name": "FLEURS 中文 #1906 (~10s)",
+    "file": "fleurs/zh_1906.wav",
+    "language": "zh-CN",
+    "reference": "“这并不是告别。这是一个篇章的结束，也是新篇章的开始。”",
+    "translations": {
+      "en": "\"This is not going to be goodbye. This is the closing of one chapter and the opening of a new one.\""
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_en_1906",
+    "name": "FLEURS English #1906 (~6s)",
+    "file": "fleurs/en_1906.wav",
+    "language": "en-US",
+    "reference": "\"This is not going to be goodbye. This is the closing of one chapter and the opening of a new one.\"",
+    "translations": {
+      "zh-Hans": "“这并不是告别。这是一个篇章的结束，也是新篇章的开始。”"
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_zh_2006",
+    "name": "FLEURS 中文 #2006 (~8s)",
+    "file": "fleurs/zh_2006.wav",
+    "language": "zh-CN",
+    "reference": "钙、钾等元素属于金属，银和金等元素当然也是金属。",
+    "translations": {
+      "en": "Elements like calcium and potassium are considered metals. Of course, there are also metals like silver and gold."
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_en_2006",
+    "name": "FLEURS English #2006 (~6s)",
+    "file": "fleurs/en_2006.wav",
+    "language": "en-US",
+    "reference": "Elements like calcium and potassium are considered metals. Of course, there are also metals like silver and gold.",
+    "translations": {
+      "zh-Hans": "钙、钾等元素属于金属，银和金等元素当然也是金属。"
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_zh_1734",
+    "name": "FLEURS 中文 #1734 (~13s)",
+    "file": "fleurs/zh_1734.wav",
+    "language": "zh-CN",
+    "reference": "科学家们可以得出结论，暗物质对其他暗物质的影响方式与普通物质相同。",
+    "translations": {
+      "en": "The scientists were able to conclude that the dark matter affect other dark matter in the same way regular matter does."
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "fleurs_en_1734",
+    "name": "FLEURS English #1734 (~12s)",
+    "file": "fleurs/en_1734.wav",
+    "language": "en-US",
+    "reference": "The scientists were able to conclude that the dark matter affect other dark matter in the same way regular matter does.",
+    "translations": {
+      "zh-Hans": "科学家们可以得出结论，暗物质对其他暗物质的影响方式与普通物质相同。"
+    },
+    "source": "FLEURS test (CC BY 4.0)"
+  }
+]

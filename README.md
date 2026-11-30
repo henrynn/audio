@@ -11,6 +11,7 @@
 |---|---|---|---|
 | [voice-agent-realtime](./voice-agent-realtime) | Browser voice assistant on the Azure OpenAI / AI Foundry Realtime API: WebRTC realtime voice, tool calling, Chinese UI | Node.js, WebRTC, Realtime API | ✅ Runnable |
 | [voice-agent-voicelive](./voice-agent-voicelive) | Windows local voice assistant on Azure Voice Live: browser console, device control, camera understanding | Node.js, Python, Voice Live | ✅ Runnable |
+| [voiceplayground](./voiceplayground) | Compare Azure batch/realtime speech recognition and speech translation: accuracy, latency, microphone input and run history | Python, React, Azure Speech, Azure OpenAI | ✅ Runnable |
 | [meeting-summary](./meeting-summary) | Meeting assistant: Azure Speech Fast Transcription plus GPT analysis for transcripts, images and summaries | Python, Streamlit, Azure Speech | ✅ Runnable |
 | [speech-to-text](./speech-to-text) | Azure Speech SDK experiments: continuous recognition, incremental text stitching, translation | Python, Speech SDK | 🧪 Experimental |
 
@@ -21,12 +22,13 @@ Status: ✅ Runnable · 🧪 Experimental · 📦 Archived
 - **voice-agent-realtime**: the frontend connects to a Realtime session over WebRTC, and the backend handles Azure auth and the tool APIs. Includes weather, AI news and game-guide tool examples.
 - **voice-agent-voicelive**: Node.js orchestrates the local APIs; Python handles volume control, Windows actions and camera understanding from the latest three frames.
 - **meeting-summary**: copy `.env.sample` to `.env` and fill in your Azure OpenAI and Speech settings.
+- **voiceplayground**: copy `.env.example` to `.env` and `config/engines.example.yaml` to `config/engines.yaml` inside the project folder. Keep credentials and recorded audio local.
 - **speech-to-text**: low-level validation scripts. Set your key, region and local audio path in the script before running.
 
 ## Conventions
 
 - Each project folder has its own `README.md`, except `speech-to-text`, which is configured in the script.
-- Secrets are never committed. Use `.env.sample` as a template.
+- Secrets are never committed. Use each project's `.env.sample` or `.env.example` as a template.
 
 ## License
 

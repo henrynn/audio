@@ -1,0 +1,151 @@
+# Copy to config/engines.yaml and fill in endpoints. Keys go in .env (never in this file).
+#
+# resources: one entry per Azure resource. Different features live in different regions,
+#            so you can point engines at different resources.
+#   kind: speech -> Foundry / Speech resource  (https://<name>.cognitiveservices.azure.com)
+#   kind: aoai   -> Azure OpenAI / Foundry     (https://<name>.openai.azure.com)
+#   kind: foundry-> Foundry models endpoint    (https://<name>.services.ai.azure.com)  — MAI realtime API
+#   auth: key (reads env var named by key_env) | entra (DefaultAzureCredential; `uv sync --extra entra`)
+
+resources:
+  speech_main:
+    kind: speech
+    endpoint: https://<your-speech-resource>.cognitiveservices.azure.com
+    region: eastus2
+    auth: key
+    key_env: SPEECH_KEY
+  aoai_main:
+    kind: aoai
+    endpoint: https://<your-aoai-resource>.openai.azure.com
+    region: eastus2
+    auth: key
+    key_env: AOAI_KEY
+  foundry_main:          # MAI-Transcribe-2-Streaming: swedencentral / centralus / eastus2 / southeastasia
+    kind: foundry
+    endpoint: https://<your-foundry-resource>.services.ai.azure.com
+    region: eastus2
+    auth: key
+    key_env: FOUNDRY_KEY
+  speech_mai:            # Speech SDK access to MAI streaming needs a resource in a supported region
+    kind: speech
+    endpoint: https://<your-foundry-resource>.cognitiveservices.azure.com
+    region: eastus2
+    auth: key
+    key_env: FOUNDRY_KEY
+
+engines:
+  # ---------- Azure Speech fast transcription family ----------
+  - id: bt.fast.default
+    type: fast_default
+    label: Fast transcription (Azure Transcribe)
+    resource: speech_main
+    params: { locales: [] }
+
+  - id: bt.fast.llm
+    type: fast_llm
+    label: LLM Speech (enhanced mode)
+    resource: speech_main
+
+  - id: bt.fast.mai2
+    type: fast_mai
+    label: MAI-Transcribe-2
+    resource: speech_main
+    params: { model: MAI-Transcribe-2 }
+
+  - id: bt.fast.mai15
+    type: fast_mai
+    label: MAI-Transcribe-1.5
+    resource: speech_main
+    params: { model: MAI-Transcribe-1.5 }
+
+  # ---------- Azure OpenAI /audio/transcriptions ----------
+  # `deployment` = your deployment name; model_family helps pick valid options.
+  - id: bt.aoai.gpt-transcribe
+    type: aoai_audio
+    label: gpt-transcribe
+    resource: aoai_main
+    deployment: gpt-transcribe
+    params: { model_family: gpt-transcribe }
+
+  - id: bt.aoai.gpt4o
+    type: aoai_audio
+    label: gpt-4o-transcribe
+    resource: aoai_main
+    deployment: gpt-4o-transcribe
+    params: { model_family: gpt-4o-transcribe }
+
+  - id: bt.aoai.gpt4o-mini
+    type: aoai_audio
+    label: gpt-4o-mini-transcribe
+    resource: aoai_main
+    deployment: gpt-4o-mini-transcribe
+    params: { model_family: gpt-4o-mini-transcribe }
+
+  - id: bt.aoai.gpt4o-diarize
+    type: aoai_audio
+    label: gpt-4o-transcribe-diarize
+    resource: aoai_main
+    deployment: gpt-4o-transcribe-diarize
+    params: { model_family: gpt-4o-transcribe-diarize }
+
+  - id: bt.aoai.whisper
+    type: aoai_audio
+    label: whisper
+    resource: aoai_main
+    deployment: whisper
+    params: { model_family: whisper }
+
+  # =================================================================== REALTIME
+  # Speech SDK (push stream at real-time pace). language_mode: fixed | open_range | model_default
+  - id: rt.speech.std
+    mode: realtime
+    type: speech_sdk
+    label: Speech real-time (standard)
+    resource: speech_main
+    params: { language_mode: fixed, locale: en-US, postprocessing: None }
+
+  - id: rt.speech.refine.mono
+    mode: realtime
+    type: speech_sdk
+    label: Speech + monolingual post-stream refinement
+    resource: speech_main
+    params: { language_mode: fixed, locale: en-US, postprocessing: PostRefinement }
+
+  - id: rt.speech.refine.multi
+    mode: realtime
+    type: speech_sdk
+    label: Speech + multilingual post-stream refinement
+    resource: speech_main
+    params: { language_mode: open_range, postprocessing: PostRefinement }
+
+  - id: rt.mai2.sdk
+    mode: realtime
+    type: speech_sdk
+    label: MAI-Transcribe-2-Streaming (Speech SDK)
+    resource: speech_mai
+    params: { language_mode: model_default, model: mai-transcribe-2-streaming }
+
+  # OpenAI-Realtime-style WebSocket; commits come from the playground's shared VAD schedule
+  - id: rt.mai2.rtapi
+    mode: realtime
+    type: realtime_ws
+    label: MAI-Transcribe-2-Streaming (Realtime API)
+    resource: foundry_main
+    deployment: MAI-Transcribe-2-Streaming     # your deployment name
+    params: { dialect: mai }
+
+  - id: rt.gpt.whisper
+    mode: realtime
+    type: realtime_ws
+    label: gpt-realtime-whisper
+    resource: aoai_main
+    deployment: gpt-realtime-whisper
+    params: { dialect: aoai, supports_delay: true, delay: medium }
+
+  - id: rt.gpt.live
+    mode: realtime
+    type: realtime_ws
+    label: gpt-live-transcribe
+    resource: aoai_main
+    deployment: gpt-live-transcribe
+    params: { dialect: aoai }
