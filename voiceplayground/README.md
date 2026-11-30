@@ -7,6 +7,97 @@ and latency. See [PLAN.md](PLAN.md) for the roadmap and
 **Status: Batch Arena, Realtime Arena and Translation Arena (incl. microphone) are working against real Azure resources.** Still open from
 the plan: microphone input for the ASR Realtime Arena, repeated runs with statistics for realtime, and word-level latency.
 
+## 转写方案概览（2026 年 11 月）
+
+核对日期：**2026-11-30**。下面参考快速转写、实时转写两类场景进行横向比较，以 Microsoft Learn
+和当前代码为依据，不把服务能力等同于本项目已完成的功能。**✅** 表示支持，**❌** 表示不支持；
+“未接入”表示服务有该能力，但本项目暂未提供；预览接口未明确承诺的能力单独标注。
+语言、区域、配额和预览状态可能变化，部署前请核对链接中的最新信息。
+
+### 1. 快速转写场景：三种模型对比
+
+三者共用同步文件转写接口 `POST /speechtotext/transcriptions:transcribe`，本项目使用
+`api-version=2025-10-15`。这里的“快速转写”不是异步 Batch Transcription，也不是实时音频流识别。
+
+| Feature | 功能项 | [Azure Transcribe / Fast Transcription][fast-guide] | [Azure LLM Speech][llm-guide] | [MAI-Transcribe-2][mai-guide] |
+|---|---|---|---|---|
+| Transcription | 转写 | ✅ 通用语音识别，默认模型 | ✅ LLM 驱动，当前服务版本为 11-2026 | ✅ Microsoft AI 语音转写模型 |
+| Translation | 文件语音翻译 | ❌ | 服务支持 `task: translate`；本项目未接入 | ❌ |
+| Diarization | 说话人分离 | ✅ `diarization` / `max_speakers` | ✅ 同左，仅转写任务 | ✅ 同左，需注意录音时长限制 |
+| Language identification | 语言识别 | ✅ 候选 locales 或留空自动识别 | ✅ 留空自动识别，支持多语内容 | ✅ 自动识别及常见语言对的 code-switching |
+| Specify locale | 指定语言 | ✅ `locales`，如 `en-US` | ✅ 可选 `locales`，如 `en-US` | ✅ 单个语言代码，如 `en` / `zh` |
+| Channel (stereo) | 双声道 | 服务支持；默认合并，独立声道参数未接入 | 同左 | ❌ 不支持多声道 |
+| Profanity filtering | 敏感词处理 | ✅ `None` / `Masked` / `Removed` / `Tags` | ✅ 同左 | ✅ 同左 |
+| Custom prompting | 提示词指导 | ❌ | ✅ **仅输出格式指导**，不是任意指令执行 | ❌；用 `transcribeStyle` 调整风格 |
+| Phrase list | 短语偏置 | ✅ `phrase_list` | ✅ `phrase_list` | ✅ `phrase_list`，关键词是提示而非强制输出 |
+| Segment-level timestamps | 分段时间戳 | ✅ 解析服务返回的分段起止时间 | ✅ 转写任务支持 | ✅ `timestamps: segment` / `word` |
+| Word-level timestamps | 词级时间戳 | ✅ 解析 `phrases[].words` | ✅ 转写任务支持；翻译任务无词级时间戳 | ✅ `timestamps: word`，项目默认开启 |
+| Transcript style | 转写风格 | 默认 display 文本 | 可用格式提示词要求 lexical / verbatim | ✅ `verbatim` / `clean` |
+| Language support | 支持语言 | 按 [Fast Transcription 语言表][language-guide] 配置 | 官方说明 100+ 语言，locale 清单见[语言表][language-guide] | 官方列出 60 种语言；使用语言代码，不把 locale 数等同语言数 |
+| Region support | 覆盖区域 | 见[区域表][region-guide]的 Fast transcription 列 | 官方区域表列出 7 个区域 | 官方区域表列出 9 个区域；项目内置检查仍为 8 个，见下方说明 |
+| Maximum audio | 文件大小 / 时长 | 当前指南与配额页：**<500 MB 且 <5 小时**；存在 REST 文档差异 | **<500 MB 且 <5 小时**，不是二者任选其一 | 模型指南引用 REST 限制；未在本项目验证上限，不承诺截图中的“时长无限制” |
+| Supported format | 输入格式 | WAV、MP3、OGG/OPUS、FLAC、WMA、AAC、AMR、WebM 等；取决于编码 | 同左；服务也列出 WAV 内 A-law / μ-law、SPEEX | WAV、MP3、FLAC；建议 mono |
+| Accuracy / speed | 准确率与速度 | 用同一音频实测 WER / CER / MER、E2E、RTF 和重复运行 p50/p90 | 同左；上下文能力不等于每个样本都更准确 | 同左；不将榜单排名或“最高倍速”当作本项目测量结论 |
+| Playground engine | 项目配置 | `fast_default` | `fast_llm`，目前固定 `task: transcribe` | `fast_mai` + `model: MAI-Transcribe-2` |
+
+- **项目接入边界。** Batch Arena 直接上传文件，没有按模型自动转码；文件扩展名能上传，不代表其编码
+  一定被每个服务接受。LLM Speech 文件翻译尚未接入，现有 Translation Arena 比较的是
+  Live Interpreter 与 ASR → Translator/LLM → TTS，不应混淆。
+- **配额文档差异。** [快速转写指南][fast-guide]和[配额页][quota-guide]已写明 <500 MB、<5 小时，
+  但当前 [REST 2025-10-15 参考][transcribe-rest]的 `audio` 字段仍写 <250 MB、<2 小时，
+  MAI 模型指南又引用该字段。本文保留这个差异；长文件或开启 diarization 时，应按实际模型、区域和
+  API 响应验证，不宣称已支持上限或无限时长。
+- **MAI 区域检查。** 官方表比项目内置列表多了 `centralus`。确认资源支持后，可在引擎配置
+  `params` 中设置 `skip_region_check: true` 跳过旧列表检查；这不保证服务调用一定成功。
+- **Prompt 的边界。** 官方总览表的 Custom prompting 行与具体使用指南表述不一致；本项目实际发送
+  `enhancedMode.prompt`，仅按指南用于 lexical / verbatim 等输出格式，不承诺通用任务或任意改写。
+
+### 2. 实时转写场景：四种方案对比
+
+这里的后两种 refinement 是识别处理模式，不是可独立选择版本的文件转写模型。
+MAI Streaming 则是独立的预览模型；本项目同时实现 Speech SDK 与 Realtime API 两条接入路径。
+
+| Feature | 功能项 | 标准 Real-time Transcription | 单语 Post-stream Refinement | 多语 Post-stream Refinement | MAI-Transcribe-2-Streaming |
+|---|---|---|---|---|---|
+| Transcription | 转写 / 状态 | ✅ 标准实时识别，GA | ✅ 单语精修，GA | ✅ 多语精修，GA | ✅ Public Preview，无生产 SLA |
+| Processing | 识别机制 | 流式 partial / final，作为基线 | 与流式识别并行进行第二遍识别，替换 final | 使用 LLM Speech streaming 模型，并非简单叠加第二遍识别 | 独立流式模型，增量文本及 final |
+| Diarization | 说话人分离 | 服务支持；项目使用 `SpeechRecognizer`，未接入 | 服务支持；项目未接入 | 服务支持；项目未接入 | 当前预览接入文档未列出，项目未接入 |
+| Language identification | 语言识别 | ✅ 候选列表连续 LID；项目目前不单独展示识别出的语言字段 | ❌ 单个固定 locale，不走自动 LID | ✅ open-range 自动识别 / 语言切换；项目不单独展示语言字段 | ✅ 模型默认自动识别；项目目前展示转写文本，不展示语言字段 |
+| Specify locale | 指定语言 | ✅ `fixed` 或 `candidates` | ✅ 每会话一个固定 locale | 使用 `open_range`，无需候选列表；不是指定任意多个 locale | SDK 默认 `model_default`；Realtime API 可用 `language` 提示 |
+| Profanity filtering | 敏感词处理 | 服务可配置；项目未提供控制项，沿用服务默认 | 项目未提供控制项 | 项目未提供控制项 | 当前预览接入文档未列出，不作为支持项 |
+| Phrase list | 短语偏置 | ✅ `phrase_list` | ✅ `phrase_list`；官方建议不超过 200 条 | ✅ `phrase_list`；最多 200 条且总计 3,200 字符 | 当前预览接入文档未承诺；SDK 通用参数出现不等于模型支持 |
+| Segment-level timestamps | 分段时间戳 | ✅ 保存 SDK 的 `offset` / `duration` | ✅ 同左 | ✅ 同左 | SDK 路径保存结果起止时间；Realtime API 路径用客户端 commit 对齐，不能当作模型返回的分段时间戳 |
+| Word-level timestamps | 词级时间戳 | 服务可提供；项目未请求 / 保存词级结果 | 项目未请求 / 保存词级结果 | 项目未请求 / 保存词级结果 | 当前预览接入文档未提供；项目未接入 |
+| Language support | 支持语言 | 见[语言支持表][language-guide] | 以 refinement 支持的 locale 为准，不等同于标准识别全部语言 | 以多语 refinement 语言表为准，不等同于文件 LLM Speech 全部语言 | [官方列出的 60 种语言][mai-stream-guide]，默认多语模式 |
+| Region support | 覆盖区域 | 见[区域表][region-guide]的 Real-time transcription 列 | 见 Monolingual post-stream refinement 列 | 当前区域表列出 6 个区域 | 4 个服务区域：`swedencentral`、`centralus`、`eastus2`、`southeastasia` |
+| Maximum audio | 会话时长 | 连续识别；服务实时 diarization 上限为 240 分钟，项目未接入该能力 | 按所用服务模式 / 配额，不宣称项目已验证无限时长 | 同左 | Realtime API 每会话最多 1 小时；不要推导为无限连续会话 |
+| Supported format | 项目音频流 | PCM16、16 kHz、mono，默认 20 ms 分片 | 同左 | 同左 | 项目两条路径均用 PCM16、16 kHz、mono；Realtime API 服务另支持 24 kHz |
+| Endpointing | 分段 / 定稿 | 服务端分段；可调静音时长 / Semantic | 同左；服务决定 final 时机 | 同左，需关注上下文与延迟权衡 | SDK 路径服务端分段；Realtime API 无服务端 VAD，使用共享 VAD / 定时 / 结束 commit |
+| Accuracy / latency | 准确率与延迟 | 实测基线：WER / CER / MER、TTFT、finalization p50/p90、tail | 官方说明首字延迟不因第二遍识别增加；定稿收益及代价需实测 | 架构目标是改善延迟；不保证每个样本都更快或更准 | 按相同输入节拍和参考文本实测，不能把预览模型或榜单等同最优 |
+| Playground config | 项目配置 | `speech_sdk` + `postprocessing: None` | `speech_sdk` + `PostRefinement` + `fixed` | `speech_sdk` + `PostRefinement` + `open_range`，SDK ≥1.50 | SDK ≥1.52 + `model: mai-transcribe-2-streaming`；或 `realtime_ws` + `dialect: mai` |
+
+- **当前输入。** ASR Realtime Arena 比较的是按节拍推送的文件音频，支持暂停 / 恢复 / 停止；
+  它尚未接入麦克风。Translation Arena 的麦克风功能不能视为 ASR Realtime Arena 已支持。
+- **时间戳不等于延迟。** SDK 音频位置、客户端 commit 对齐和后台事件到达时间是不同概念；
+  现有指标能比较首字 / 定稿 / tail 延迟，但没有词级出字延迟或逐词精修轨迹。
+- **对比范围。** `gpt-realtime-whisper`（可调 `delay`）与 `gpt-live-transcribe` 也在项目中，
+  接入细节见下方 Realtime Arena；本表保持与四种 Speech / MAI 方案对应的范围。
+- **来源。** [Post-stream refinement][refinement-guide]、[Phrase list][phrase-guide]、
+  [MAI Streaming 概览][mai-stream-guide]、[MAI Realtime API][mai-realtime-guide]及[服务配额][quota-guide]。
+  表内支持不代表所有语言、区域、参数组合都已实测，也不承诺截图中“无额外费用”的计费结论。
+
+[fast-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/fast-transcription-create
+[llm-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/llm-speech
+[mai-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe
+[language-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=stt
+[region-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/regions
+[quota-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-quotas-and-limits
+[transcribe-rest]: https://learn.microsoft.com/en-us/rest/api/speechtotext/transcriptions/transcribe?view=rest-speechtotext-2025-10-15
+[refinement-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-recognize-speech#post-stream-refinement
+[phrase-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/improve-accuracy-phrase-list
+[mai-stream-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe-2-streaming
+[mai-realtime-guide]: https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe-2-streaming-realtime
+
 ## Batch Arena (M1)
 
 | Engine type | Options covered | Config `type` |
