@@ -163,6 +163,15 @@ In testing, Speech SDK and gpt-live-transcribe sessions survived a 28 s pause wi
 Uploads for realtime are decoded in the browser and converted to 16 kHz mono WAV, so any format the
 browser can play works. The backend resamples to 24 kHz for the OpenAI realtime models.
 
+**Audio preparation progress.** The shared audio picker shows Convert → Upload → Ready steps
+(Batch Arena skips Convert), the file name, and the current reading, decoding, resampling or
+encoding stage. WAV encoding reports completed samples and yields between chunks to keep the UI
+responsive; upload reports actual request-body bytes and percentage. Stages without measurable
+progress use an indeterminate bar, not simulated percentages. When upload finishes, the picker
+shows server processing and only marks the audio ready after a successful response and any
+duration lookup. Source changes and additional drops are blocked while busy; errors are visible,
+and the same file can be selected again to retry.
+
 Caveats: the VAD is a simple energy detector (fine for clean speech; Silero would be more robust on
 noisy audio). On Windows, `asyncio` timers have ~15 ms granularity, so chunks can bunch slightly. Real
 send times are recorded and used for every latency, which absorbs this.
@@ -271,6 +280,9 @@ uv run pytest -q
 cd ..\frontend
 npm install
 npm run build
+
+# focused audio preparation tests (Node >= 22.6 for built-in TypeScript support)
+node --experimental-strip-types --test tests\audio-preparation.test.mjs
 ```
 
 Configure Azure resources:

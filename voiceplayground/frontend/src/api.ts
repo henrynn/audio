@@ -1,7 +1,7 @@
 import type { AudioInfo, EngineInfo, Normalization, RealtimeOptions, Run, RunSummary, Sample } from "./types";
 
-async function j<T>(res: Response): Promise<T> {
-  if (res.status === 401 && res.url.includes("/api/")) {
+async function j<T>(res: Response, requestUrl = res.url): Promise<T> {
+  if (res.status === 401 && requestUrl.includes("/api/")) {
     location.href = `/login?next=${encodeURIComponent(location.pathname + location.hash)}`; // session expired
   }
   if (!res.ok) {
@@ -17,16 +17,39 @@ async function j<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type UploadProgress =
+  | { stage: "uploading"; loaded: number; total: number | null }
+  | { stage: "processing" };
+
 export const api = {
   health: () => fetch("/api/health").then(j<{ ok: boolean; config: string; engines: number; config_errors: string[]; mock: boolean; login?: boolean }>),
   engines: (mode = "batch") => fetch(`/api/engines?mode=${mode}`).then(j<EngineInfo[]>),
   reloadEngines: () => fetch("/api/engines/reload", { method: "POST" }).then(j<{ engines: number; config_errors: string[] }>),
   probe: () => fetch("/api/resources/probe").then(j<Record<string, { ok: boolean; status?: number; problems: string[]; note?: string }>>),
   samples: () => fetch("/api/samples").then(j<Sample[]>),
-  upload: (file: File) => {
+  upload: (file: File, onProgress?: (progress: UploadProgress) => void) => {
     const fd = new FormData();
     fd.append("file", file);
-    return fetch("/api/audio", { method: "POST", body: fd }).then(j<AudioInfo>);
+    if (!onProgress) return fetch("/api/audio", { method: "POST", body: fd }).then(j<AudioInfo>);
+    return new Promise<AudioInfo>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/audio");
+      xhr.upload.onprogress = (event) => onProgress({
+        stage: "uploading", loaded: event.loaded, total: event.lengthComputable ? event.total : null,
+      });
+      xhr.upload.onload = () => onProgress({ stage: "processing" });
+      xhr.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
+      xhr.onabort = () => reject(new Error("Upload canceled."));
+      xhr.onload = () => {
+        if (xhr.status === 0) {
+          reject(new Error("Upload failed: no response from the server."));
+          return;
+        }
+        const response = new Response(xhr.responseText || null, { status: xhr.status, statusText: xhr.statusText });
+        j<AudioInfo>(response, xhr.responseURL || "/api/audio").then(resolve, reject);
+      };
+      xhr.send(fd);
+    });
   },
   audioUrl: (id: string) => `/api/audio/${encodeURIComponent(id)}`,
   createBatchRun: (body: {
