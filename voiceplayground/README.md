@@ -7,9 +7,9 @@ and latency. See [PLAN.md](PLAN.md) for the roadmap and
 **Status: Batch Arena, Realtime Arena and Translation Arena (incl. microphone) are working against real Azure resources.** Still open from
 the plan: microphone input for the ASR Realtime Arena, repeated runs with statistics for realtime, and word-level latency.
 
-## 转写方案概览（2026 年 11 月）
+## 转写方案概览
 
-核对日期：**2026-11-30**。下面参考快速转写、实时转写两类场景进行横向比较，以 Microsoft Learn
+下面参考快速转写、实时转写两类场景进行横向比较，以 Microsoft Learn
 和当前代码为依据，不把服务能力等同于本项目已完成的功能。**✅** 表示支持，**❌** 表示不支持；
 “未接入”表示服务有该能力，但本项目暂未提供；预览接口未明确承诺的能力单独标注。
 语言、区域、配额和预览状态可能变化，部署前请核对链接中的最新信息。
