@@ -74,6 +74,7 @@ class RtEvent(BaseModel):
     seg: int | None = None  # translation: segment index the event belongs to
     audio_ms: float | None = None  # audio_end: duration of synthesized audio for the segment
     lang: str | None = None  # detected source language, when the service reports it
+    speaker: str | None = None  # diarization label (e.g. "Guest-1") when the engine reports one
 
 
 class RealtimeResult(BaseModel):

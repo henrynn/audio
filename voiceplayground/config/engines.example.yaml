@@ -7,6 +7,16 @@
 #   kind: foundry-> Foundry models endpoint    (https://<name>.services.ai.azure.com)  — MAI realtime API
 #   auth: key (reads env var named by key_env) | entra (DefaultAzureCredential; `uv sync --extra entra`)
 
+communication:
+  - id: foundry.voice
+    label: Foundry Voice Agent
+    type: foundry_voice_agent
+    project_endpoint: https://<your-foundry-resource>.services.ai.azure.com/api/projects/<your-project>
+    agent_name: <your-voice-agent>
+    # Optional: group separately preconfigured noise profiles for the comparison selector.
+    # experiment_group: my-isolated-turn-test
+    # noise_mode: none
+
 resources:
   speech_main:
     kind: speech

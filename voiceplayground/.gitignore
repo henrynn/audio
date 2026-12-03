@@ -17,3 +17,4 @@ credentials*.txt
 *.key
 *.pfx
 *.p12
+deploy/backup/

@@ -5,11 +5,13 @@ import { History } from "./pages/History";
 import { RealtimeArena } from "./pages/RealtimeArena";
 import { Settings } from "./pages/Settings";
 import { TranslationArena } from "./pages/TranslationArena";
+import { LiveCommunication } from "./pages/LiveCommunication";
 
 const TABS = [
   { id: "batch", label: "Batch Arena" },
   { id: "realtime", label: "Realtime Arena" },
   { id: "translate", label: "Translation Arena" },
+  { id: "communication", label: "Live Communication" },
   { id: "history", label: "History" },
   { id: "settings", label: "Settings" },
 ] as const;
@@ -51,6 +53,7 @@ export function App() {
         {tab === "batch" && <BatchArena />}
         {tab === "realtime" && <RealtimeArena />}
         {tab === "translate" && <TranslationArena />}
+        {tab === "communication" && <LiveCommunication />}
         {tab === "history" && <History />}
         {tab === "settings" && <Settings />}
       </main>

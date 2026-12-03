@@ -19,8 +19,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+voice = [
+    "azure-ai-projects[voice]>=2.7.0,<2.8",
+    "aiohttp>=3.9",
+]
 entra = [
-    "azure-identity>=1.17",
+    "azure-identity>=1.17,<2",
     # newest cryptography with a Windows ARM64 wheel (later versions need a Rust/OpenSSL build)
     "cryptography==46.0.3; sys_platform == 'win32' and platform_machine == 'ARM64'",
 ]

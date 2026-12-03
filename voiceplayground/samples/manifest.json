@@ -116,5 +116,121 @@
       "zh-Hans": "科学家们可以得出结论，暗物质对其他暗物质的影响方式与普通物质相同。"
     },
     "source": "FLEURS test (CC BY 4.0)"
+  },
+  {
+    "id": "dialog_zh_2spk",
+    "name": "对话 · 中文两人（酒店前台，TTS） (~34s)",
+    "file": "dialog/zh_2spk.wav",
+    "language": "zh-CN",
+    "reference": "您好，欢迎入住，请问有预订吗？有的，我订了两晚的大床房，名字是王磊。好的，王先生，请出示一下您的身份证。给你。对了，房间能安排在高一点的楼层吗？比较安静。没问题，给您安排在十八楼，早餐在二楼餐厅，早上六点半到十点。好的，谢谢。附近有地铁站吗？出门右转走五分钟就是二号线。这是您的房卡，祝您入住愉快。太好了，谢谢你。",
+    "speakers": [
+      {
+        "speaker": "A",
+        "start_ms": 300,
+        "end_ms": 3000,
+        "text": "您好，欢迎入住，请问有预订吗？"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 3495,
+        "end_ms": 7108,
+        "text": "有的，我订了两晚的大床房，名字是王磊。"
+      },
+      {
+        "speaker": "A",
+        "start_ms": 7526,
+        "end_ms": 10730,
+        "text": "好的，王先生，请出示一下您的身份证。"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 11372,
+        "end_ms": 16290,
+        "text": "给你。对了，房间能安排在高一点的楼层吗？比较安静。"
+      },
+      {
+        "speaker": "A",
+        "start_ms": 16672,
+        "end_ms": 22571,
+        "text": "没问题，给您安排在十八楼，早餐在二楼餐厅，早上六点半到十点。"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 23162,
+        "end_ms": 26078,
+        "text": "好的，谢谢。附近有地铁站吗？"
+      },
+      {
+        "speaker": "A",
+        "start_ms": 26592,
+        "end_ms": 32261,
+        "text": "出门右转走五分钟就是二号线。这是您的房卡，祝您入住愉快。"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 32637,
+        "end_ms": 33861,
+        "text": "太好了，谢谢你。"
+      }
+    ],
+    "source": "Azure TTS, zh-CN-XiaoxiaoNeural / zh-CN-YunxiNeural"
+  },
+  {
+    "id": "dialog_en_2spk",
+    "name": "Dialogue · English, 2 speakers (support call, TTS) (~33s)",
+    "file": "dialog/en_2spk.wav",
+    "language": "en-US",
+    "reference": "Thanks for calling support, this is Emma. How can I help you today? Hi Emma. My smart speaker stopped connecting to Wi-Fi after the last update. Sorry to hear that. Is the light on top blinking orange or solid red? It's blinking orange, and it restarts every few minutes. Okay. Please hold the mute button for ten seconds until you hear a chime. Done. It just chimed, and now the light is blue. Great, that means it's back in setup mode. Open the app and add the device again. It worked. Thanks a lot for your help.",
+    "speakers": [
+      {
+        "speaker": "A",
+        "start_ms": 300,
+        "end_ms": 3991,
+        "text": "Thanks for calling support, this is Emma. How can I help you today?"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 4358,
+        "end_ms": 8625,
+        "text": "Hi Emma. My smart speaker stopped connecting to Wi-Fi after the last update."
+      },
+      {
+        "speaker": "A",
+        "start_ms": 9170,
+        "end_ms": 13505,
+        "text": "Sorry to hear that. Is the light on top blinking orange or solid red?"
+      },
+      {
+        "speaker": "B",
+        "start_ms": 13886,
+        "end_ms": 17057,
+        "text": "It's blinking orange, and it restarts every few minutes."
+      },
+      {
+        "speaker": "A",
+        "start_ms": 17448,
+        "end_ms": 21524,
+        "text": "Okay. Please hold the mute button for ten seconds until you hear a chime."
+      },
+      {
+        "speaker": "B",
+        "start_ms": 22065,
+        "end_ms": 24970,
+        "text": "Done. It just chimed, and now the light is blue."
+      },
+      {
+        "speaker": "A",
+        "start_ms": 25692,
+        "end_ms": 30310,
+        "text": "Great, that means it's back in setup mode. Open the app and add the device again."
+      },
+      {
+        "speaker": "B",
+        "start_ms": 30716,
+        "end_ms": 32676,
+        "text": "It worked. Thanks a lot for your help."
+      }
+    ],
+    "source": "Azure TTS, en-US-AvaNeural / en-US-AndrewNeural"
   }
 ]

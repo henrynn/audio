@@ -22,7 +22,7 @@ async def _save(run: Run) -> None:
 def rescore(run: Run) -> None:
     dur = run.audio.get("duration_ms")
     for er in run.engines:
-        er.metrics = score_engine(er, run.reference, run.normalization, dur)
+        er.metrics = score_engine(er, run.reference, run.normalization, dur, run.audio.get("speakers"))
 
 
 async def _run_engine(run: Run, er: EngineRun) -> None:
@@ -45,7 +45,8 @@ async def _run_engine(run: Run, er: EngineRun) -> None:
             att.status, att.error = "error", f"{type(e).__name__}: {e}"
         await _save(run)
     er.status = "done" if any(a.status == "done" for a in er.attempts) else "error"
-    er.metrics = score_engine(er, run.reference, run.normalization, run.audio.get("duration_ms"))
+    er.metrics = score_engine(er, run.reference, run.normalization, run.audio.get("duration_ms"),
+                              run.audio.get("speakers"))
     await _save(run)
 
 

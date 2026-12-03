@@ -5,7 +5,7 @@ and latency. See [PLAN.md](PLAN.md) for the roadmap and
 [docs/01-azure-asr-landscape.md](docs/01-azure-asr-landscape.md) for the option survey.
 
 **Status: Batch Arena, Realtime Arena and Translation Arena (incl. microphone) are working against real Azure resources.** Still open from
-the plan: microphone input for the ASR Realtime Arena, repeated runs with statistics for realtime, and word-level latency.
+the plan: repeated runs with statistics for realtime, and word-level latency.
 
 ## 转写方案概览
 
@@ -76,8 +76,8 @@ MAI Streaming 则是独立的预览模型；本项目同时实现 Speech SDK 与
 | Accuracy / latency | 准确率与延迟 | 实测基线：WER / CER / MER、TTFT、finalization p50/p90、tail | 官方说明首字延迟不因第二遍识别增加；定稿收益及代价需实测 | 架构目标是改善延迟；不保证每个样本都更快或更准 | 按相同输入节拍和参考文本实测，不能把预览模型或榜单等同最优 |
 | Playground config | 项目配置 | `speech_sdk` + `postprocessing: None` | `speech_sdk` + `PostRefinement` + `fixed` | `speech_sdk` + `PostRefinement` + `open_range`，SDK ≥1.50 | SDK ≥1.52 + `model: mai-transcribe-2-streaming`；或 `realtime_ws` + `dialect: mai` |
 
-- **当前输入。** ASR Realtime Arena 比较的是按节拍推送的文件音频，支持暂停 / 恢复 / 停止；
-  它尚未接入麦克风。Translation Arena 的麦克风功能不能视为 ASR Realtime Arena 已支持。
+- **当前输入。** ASR Realtime Arena 支持文件音频和麦克风，均支持暂停 / 恢复 / 停止；
+  麦克风录音随结果保存，可在 History 中回放和重新评分。
 - **时间戳不等于延迟。** SDK 音频位置、客户端 commit 对齐和后台事件到达时间是不同概念；
   现有指标能比较首字 / 定稿 / tail 延迟，但没有词级出字延迟或逐词精修轨迹。
 - **对比范围。** `gpt-realtime-whisper`（可调 `delay`）与 `gpt-live-transcribe` 也在项目中，
@@ -119,6 +119,11 @@ You can re-score with a different reference or normalization (for example, ignor
 
 ## Realtime Arena (M2)
 
+Choose **Audio file** or **Microphone**. Microphone capture requires browser permission and
+localhost or HTTPS. It streams mono PCM16 at 16 kHz in 20 ms chunks, at 1× only; capture
+starts feeding engines once they are ready. Stop saves the recording with the run for replay
+and re-scoring. Navigating away releases the microphone.
+
 Every selected engine gets the same audio, chunk by chunk (20 ms default), at 1× real-time pace
 (2× and "max" are there for accuracy-only runs). You see live partials and finals per engine, then
 metrics and an event timeline.
@@ -138,6 +143,10 @@ metrics and an event timeline.
 must send `input_audio_buffer.commit`. The playground runs one energy VAD on the source audio and
 commits at the same points for all of these engines: after each speech segment (+300 ms by default),
 at a fixed interval, or only at the end. Speech SDK engines use the service's own endpointing.
+Microphone VAD is causal, with a fixed -43 dBFS energy threshold, a 350 ms silence
+confirmation and 60 ms padding; the configured commit delay is also respected. Unlike
+file VAD, it cannot estimate noise from the entire recording. Use interval commits in noisy
+environments. Microphone input is resampled for engines requiring 24 kHz.
 
 **Metrics** (backend monotonic clock; `T(p)` = when audio position `p` had been sent to every engine):
 
@@ -265,6 +274,158 @@ source text there). The side ASR is for display and source WER only, and isn't o
 
 Helper scripts: `scripts/probe_translation.py` (building blocks), `scripts/probe_li_events.py`
 (raw Live Interpreter events), and `scripts/run_translate.py` (command-line comparison at 1× pace).
+
+### Standalone trained-voice diagnostic (not integrated)
+
+After `az login`, run the independent probe using the existing backend environment
+(`azure-identity` from the `entra` extra is required):
+
+```powershell
+uv run --project backend python scripts\probe_li_custom_voice.py --endpoint https://YOUR-RESOURCE.cognitiveservices.azure.com
+```
+
+It reads the official Personal Voice API inventory, runs a `personal-voice` LI baseline
+on `samples/tts_zh.wav`, and saves translated text, diagnostics and any synthesized
+16 kHz WAV under a new `data/li-custom-voice-*` directory. Optional flags:
+`--li-endpoint` (a different LI resource origin), `--audio`, `--target`, `--llm`,
+`--timeout` and `--output` (a new directory). No resource or voice is created or modified.
+The inventory is the first page only; the report explicitly indicates additional pages.
+
+**This is not yet a successful test of selecting a trained voice.** The
+[public LI example](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-use-live-interpreter)
+does not document how to select an existing `speakerProfileId`; the
+[Personal Voice TTS example](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/personal-voice-how-to-use)
+uses SSML, which is not an LI configuration example. Speech Studio demo availability
+also does not establish API access or inventory visibility. The probe deliberately
+returns exit code **2** and `custom_voice_verdict: not_verified`, even if the baseline
+passes, rather than treating ordinary LI speech output as proof of trained-voice selection.
+Tokens and speaker identifiers are not written to the report.
+
+## Live Communication
+
+The **Live Communication** tab connects one existing Foundry Voice Agent at a time,
+initially using the `azure-ai-projects` beta realtime API. Microphone and agent playback
+use mono PCM16 at 24 kHz (50 ms input chunks). Browser audio replaces PyAudio; the server
+uses `DefaultAzureCredential` so no Azure token is sent to the browser. Run `az login`
+locally, or grant the hosting identity access to the project.
+
+Install the optional dependencies:
+
+```powershell
+uv sync --project backend --extra entra --extra voice
+```
+
+The voice extra is pinned to the **2.7 SDK series** matching the supplied
+`client.beta.voice_agents.realtime.connect` sample; later SDKs have changed that API.
+The Docker image installs both extras.
+
+Add providers under `communication` in `config/engines.yaml` (see the configuration template):
+
+```yaml
+communication:
+  - id: foundry.voice
+    label: Foundry Voice Agent (azure-realtime)
+    type: foundry_voice_agent
+    project_endpoint: https://YOUR-RESOURCE.services.ai.azure.com/api/projects/YOUR-PROJECT
+    agent_name: YOUR-EXISTING-VOICE-AGENT
+```
+
+Model, instructions, voice, tools and turn detection are inherited from Foundry.
+The default sends **no session overrides**; configure both audio directions as
+24 kHz PCM and enable turn detection with automatic responses in Foundry. Other formats
+are rejected explicitly. Hosted agent/MCP tools remain service-managed; a request for
+a client-side function fails explicitly because no local function handler is registered.
+The bridge waits for the Agent's initial `session.updated`, not just `session.created`
+(which contains service defaults), before forwarding microphone audio.
+
+Use headphones. Start a conversation, mute/unmute the microphone, speak over the agent
+to stop queued and currently playing audio, and Stop to save. Leave the tab to release
+audio and disconnect. Sessions have a one-hour limit. Like the supplied sample, local
+playback interruption does not itself truncate previously generated conversation text;
+server-side interruption/truncation follows the agent's configuration.
+
+Final transcripts, backchannel flags, requested settings, the actual session-update
+payload, effective audio/turn settings, browser processing settings and diagnostics are
+stored in `data/communication` and listed **in the new tab**, separate from ASR/translation
+History. Raw microphone/reply audio and tool payloads are **not** saved locally.
+Conversation IDs refer to the service's own persistence policy. Access to these endpoints
+uses the existing application login when enabled.
+
+Run sequential trials with different configured providers or Foundry settings, label
+them, then compare connection time and average first-audio latency. A trial label is
+only a note, not a settings override. First-audio latency is measured on the backend
+from the service's speech-stopped event to its first output-audio delta: it excludes
+browser playback, and is not end-to-end conversational latency. Interruption counts
+cover speech-start events during an active service response. Natural conversations
+are not a controlled benchmark; keep prompts/network conditions comparable.
+
+### Turn-detection and noise experiments
+
+The supplied `microsoft/voice-agent/samples/turn_detection` README is implemented using
+`azure_semantic_vad_multilingual`, speech-start acknowledgement/interruption rules,
+the contextual classifier, and text end-of-utterance detection with
+`microsoft-decision-1` (`high`, 1500 ms by default). Advanced settings use raw JSON
+because this SDK's typed models do not expose all fields.
+
+**Important service limits, verified with a real Agent:** a session cannot switch from
+`azure-speech` to `azure-speech-streaming`, switch the headset/personal speech frontend,
+or enable/disable speech-start/text-EOU detection. A null noise patch did not disable
+inherited noise suppression. These are **preconnection settings**, not working live
+toggles. The backend rejects mismatched prerequisites before sending microphone audio;
+it never silently falls back to another mode.
+
+Create separate test Agents with a **fresh prefix**, then add the printed provider
+entries to `communication` in your local configuration:
+
+```powershell
+uv run --project backend --extra entra --extra voice python scripts\create_turn_detection_agents.py `
+  --provider foundry.voice --prefix my-isolated-turn-test --languages zh-CN en-US
+```
+
+The script refuses every existing target name instead of creating another version.
+It copies the source model, instructions, voice and tools into four Agents, leaving the
+source untouched. All four enable the sample decisions, streaming transcription and
+server echo cancellation. Noise modes are `none`, `azure_deep_noise_suppression`,
+`azure_deep_noise_suppression_headset`, and `azure_personal_noise_suppression`.
+For `none`, the new Agent definition omits `noise_reduction` (not `{type: "none"}`).
+Test Agents set `store: false`, disabling Foundry conversation/audio persistence;
+local transcript/diagnostic saving still applies. Source prompts/tools are copied,
+not the sample's parcel-tracking business logic.
+
+Azure streaming transcription requires explicit languages. For Chinese/English,
+the tested setting is **`language: "zh-CN,en-US"`**, a comma-separated locale string,
+not the `languages` array (which this service reserves for GPT transcription).
+The language order sets the primary language and can affect latency; see
+[Voice Live language support](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/voice-live-language-support).
+
+Select a turn-test provider, expand **Session experiments**, and choose the service
+noise profile before connecting. The noise selector switches between independently
+preconfigured Agents in the same `experiment_group`; it never modifies their versions.
+Default **Inherit Foundry settings** uses their saved preset. Select **tune enabled
+decisions** to change classifier threshold, phrase lists, fallback word counts and EOU
+timeout for just that session. The classifier can be explicitly disabled while keeping
+phrase/word rules. The silent-agent side never enables the contextual classifier.
+The bridge preserves automatic conversation truncation and verifies requested settings
+against the returned effective configuration before declaring the conversation ready.
+Service errors retain their codes (for example `invalid_eou_config`).
+
+Disable **Browser noise suppression** when comparing service noise modes and keep mic,
+speaker volume and all other settings identical. Requested and browser-reported
+processing values are saved separately; an unreported value is unknown. Headset and
+personal suppression clean detection audio, **not recognition**, so other speakers
+may still appear in transcripts. They are noise-suppression modes, not custom voices.
+
+Suggested trials: split an eight-digit number with a pause under the EOU timeout;
+say “mm-hm” while the agent speaks; try a contextual interruption such as “What?”;
+then say “Wait, stop.” Backchannels appear as **backchannel (no interruption)** and
+are counted separately: their transcription does not clear scheduled/current agent
+audio or create a synthetic speech-start event. Compare `none` first, then the three
+suppression modes. Configuration acceptance is not evidence that one mode improves
+recognition or conversational quality; use actual comparable audio trials.
+
+```powershell
+node --experimental-strip-types --test frontend\tests\live-communication.test.mjs
+```
 
 ## Setup
 
@@ -410,3 +571,22 @@ az containerapp revision restart -n <app-name> -g <resource-group> --revision <r
 ```
 
 The CLI scripts work against the deployment once you set `VP_BASE`, `VP_USER` and `VP_PASSWORD`. For example, `scripts/run_translate.py` streams over `wss://` with the session cookie.
+
+## Speaker diarization
+
+Engines that can label speakers show a **Speakers** tag in the engine list. Click the tag to turn diarization on for that engine, or use the **Speaker diarization** switch above the list to set it for every selected engine that supports it.
+
+| Mode | Engines with diarization | Notes |
+|---|---|---|
+| Realtime | Speech real-time standard, mono and multi post-refinement | Uses ConversationTranscriber. Open-range language detection is not supported there, so multi refinement falls back to continuous LID over `candidate_locales`. |
+| Realtime | not MAI-2 streaming, gpt-realtime-whisper, gpt-live-transcribe | MAI-2 streaming returns empty speaker IDs. The realtime WebSocket APIs return none. |
+| Batch | Fast transcription, LLM Speech, MAI-Transcribe-2 | MAI rejects `maxSpeakers`, so it is not sent. `gpt-4o-transcribe-diarize` diarizes by model choice. |
+
+Things to know:
+- **Latency cost (realtime).** ConversationTranscriber holds each final until it has assigned a speaker. On the dialogue samples, Final p50 went from about 0.9 s to 4 s for standard, and to about 10 s with post-refinement. Partials still arrive early.
+- **No connection pre-open.** ConversationTranscriber can't pre-open its connection, so its setup time is part of TTFT.
+- **Metrics.** Results add *Speakers* (detected / ground truth), *Spk confusion* and *Turns OK*, plus a "By speaker" transcript.
+  - *Spk confusion* is the share of jointly covered speech attributed to the wrong speaker after the best one-to-one label mapping (the confusion term of DER).
+  - *Turns OK* counts ground-truth turns whose dominant label maps to the right speaker.
+  - Both need a sample with ground-truth `speakers` turns in `samples/manifest.json`.
+- **Ground-truth samples.** `dialog_zh_2spk` and `dialog_en_2spk` are two-voice TTS dialogues with exact turn times; regenerate them with `scripts/make_dialog.py`. Distinct synthetic voices are easy to separate. For a harder test, use real recordings with overlapping speech, similar voices or more speakers.

@@ -20,7 +20,7 @@ import time
 import uuid
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from fastapi import WebSocket, WebSocketDisconnect
@@ -32,8 +32,9 @@ from ..auth import SCOPES, entra_token
 from ..engines.registry import get_registry
 from ..metrics.translation_score import score_translation
 from ..models import (Attempt, EngineRun, EngineRunRequest, NormalizationOptions, RealtimeResult,
-                      RealtimeSession, Run, TranslationSpec)
-from ..realtime.pcm import VadConfig, energy_vad
+                      RealtimeOptions, RealtimeSession, Run, TranslationSpec)
+from ..realtime.pcm import StreamingVad, VadConfig, energy_vad, resample, to_pcm16
+from ..realtime.session import rescore_realtime
 from .base import OUT_RATE, TranslateContext
 
 OPEN_TIMEOUT_S = 30
@@ -41,7 +42,8 @@ TAIL_TIMEOUT_S = 30
 
 
 class StartSpec(BaseModel):
-    source: str = "mic"  # mic | file
+    mode: Literal["translate", "realtime"] = "translate"
+    source: Literal["mic", "file"] = "mic"
     audio_id: str | None = None  # file source: the uploaded/sample audio being streamed by the browser
     audio_name: str = "Microphone"
     reference: str = ""  # source-language reference transcript
@@ -50,6 +52,7 @@ class StartSpec(BaseModel):
     target_language: str = "en"
     engines: list[EngineRunRequest]
     normalization: NormalizationOptions = Field(default_factory=NormalizationOptions)
+    options: RealtimeOptions = Field(default_factory=RealtimeOptions)
 
 
 def output_dir(run_id: str) -> Path:
@@ -92,7 +95,7 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
     try:
         first = await ws.receive_text()
         spec = StartSpec.model_validate_json(first)
-        engine_runs: list[EngineRun] = build_engine_runs(spec.engines, "translate")
+        engine_runs: list[EngineRun] = build_engine_runs(spec.engines, spec.mode)
         if spec.source == "file" and spec.audio_id:
             from ..main import _resolve_audio  # late import: avoid a cycle at module load
 
@@ -102,12 +105,14 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
             audio = {"id": None, "name": spec.audio_name or "Microphone", "path": None, "size": 0,
                      "mime": "audio/wav", "duration_ms": None}
         run = Run(id=time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6], created_at=time.time(),
-                  mode="translate", status="running", audio=audio, reference=spec.reference,
+                  mode=spec.mode, status="running", audio=audio, reference=spec.reference,
                   normalization=spec.normalization, engines=engine_runs,
-                  realtime=RealtimeSession(source="browser-file" if spec.source == "file" else "mic"),
+                  realtime=RealtimeSession(source="browser-file" if spec.source == "file" else "mic",
+                                           options=spec.options.model_copy(update={"speed": 1, "chunk_ms": 20})),
                   translation=TranslationSpec(source_language=spec.source_language,
                                               target_language=spec.target_language,
-                                              reference_translation=spec.reference_translation))
+                                              reference_translation=spec.reference_translation)
+                  if spec.mode == "translate" else None)
         active[run.id] = run
         storage.save_run(run)
         s = run.realtime
@@ -118,6 +123,7 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
             att = Attempt(index=0, status="running", rt=RealtimeResult(sample_rate=OUT_RATE))
             er.attempts, er.status = [att], "running"
             eng = reg.new_instance(er.engine_id)
+            att.rt.sample_rate = eng.sample_rate
 
             def on_event(ev, key=er.key):
                 send_q.put_nowait({"type": "event", "engine": key, "event": ev.model_dump()})
@@ -127,16 +133,19 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
 
             # events are forwarded only after "ready" (which carries the pre-start ones, rebased)
             ctx = TranslateContext(loop, att.rt, source_language=spec.source_language,
-                                   target_language=spec.target_language, on_event=None, on_audio=on_audio)
+                                   target_language=spec.target_language, on_event=None,
+                                   on_audio=on_audio if spec.mode == "translate" else None)
+            ctx.reference = spec.reference
+            ctx.audio_ms = audio.get("duration_ms") or 0
             ctx.pending_on_event = on_event  # type: ignore[attr-defined]
             ctx.reference_source = spec.reference  # type: ignore[attr-defined]  (mock engine replays refs)
             ctx.reference_translation = spec.reference_translation  # type: ignore[attr-defined]
             ctx.expected_audio_ms = audio.get("duration_ms") or 0  # type: ignore[attr-defined]
             res = eng.resource
-            if res is not None and res.auth == "entra":
-                await entra_token(SCOPES[res.kind])  # token fetch isn't session setup
-            t = time.perf_counter()
             try:
+                if res is not None and res.auth == "entra":
+                    await entra_token(SCOPES[res.kind])  # token fetch isn't session setup
+                t = time.perf_counter()
                 await asyncio.wait_for(eng.open(ctx, er.params), OPEN_TIMEOUT_S)
                 att.rt.request_summary = {**eng.summary(), "connect_ms": (time.perf_counter() - t) * 1000}
                 live.append((i, eng, ctx))
@@ -165,21 +174,55 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
 
         src = bytearray()
         received_ms = 0.0
+        vad = StreamingVad()
+        committed_ms = 0.0
+        committed_end = 0.0
+
+        async def commit(at: float, end: float) -> None:
+            nonlocal committed_ms, committed_end
+            for _, eng, _ in live:
+                if eng.needs_commit:
+                    await eng.commit(end)
+            s.commits.append((at, end))
+            committed_ms, committed_end = at, end
+
         while True:
             msg = await ws.receive()
             if msg.get("type") == "websocket.disconnect":
                 break
             if msg.get("bytes"):
+                if s.paused:
+                    continue
                 pcm = msg["bytes"]
                 if len(pcm) % 2:
-                    pcm = pcm[:-1]
+                    raise ValueError("Audio chunks must contain complete PCM16 samples")
                 src += pcm
                 received_ms += len(pcm) / 32.0  # 16 kHz * 2 bytes = 32 bytes/ms
+                by_rate = {16000: pcm}
                 for _, eng, _ in live:
-                    await eng.push(pcm, received_ms)
+                    if eng.sample_rate not in by_rate:
+                        x = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+                        by_rate[eng.sample_rate] = to_pcm16(resample(x, 16000, eng.sample_rate))
+                    await eng.push(by_rate[eng.sample_rate], received_ms)
                 s.send_times.append((time.perf_counter() - t0) * 1000)
                 s.chunk_ends.append(received_ms)
                 s.sent_audio_ms = received_ms
+                if spec.mode == "realtime":
+                    s.audio_ms = received_ms
+                    vad.push(pcm)
+                    s.vad_segments = vad.snapshot(received_ms)
+                    s.onset_ms = s.vad_segments[0][0] if s.vad_segments else None
+                    if s.options.commit_mode == "interval" and received_ms - committed_ms >= s.options.interval_ms:
+                        await commit(received_ms, received_ms)
+                    elif s.options.commit_mode == "vad":
+                        for _, end in vad.segments:
+                            if end > committed_end and received_ms >= end + s.options.commit_delay_ms:
+                                await commit(received_ms, end)
+                    await send_q.put({
+                        "type": "progress",
+                        "session": s.model_dump(exclude={"send_times", "chunk_ends"}),
+                        "send_time": s.send_times[-1], "chunk_end": received_ms,
+                    })
             elif msg.get("text"):
                 ctl = json.loads(msg["text"]).get("type")
                 now = (time.perf_counter() - t0) * 1000
@@ -196,12 +239,19 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
                     if ctl == "stop" and audio.get("duration_ms") and received_ms < audio["duration_ms"] - 500:
                         s.stopped_at_ms = received_ms
                     break
+                if spec.mode == "realtime":
+                    await send_q.put({"type": "progress",
+                                      "session": s.model_dump(exclude={"send_times", "chunk_ends"})})
+
+        if spec.mode == "realtime" and received_ms > committed_ms:
+            end = s.vad_segments[-1][1] if s.vad_segments else received_ms
+            await commit(received_ms, end)
 
         # ---- drain engines
         async def finish_one(i: int, eng, ctx: TranslateContext) -> None:
             er = run.engines[i]
             try:
-                await eng.finish(TAIL_TIMEOUT_S)
+                await eng.finish(s.options.tail_timeout_ms / 1000 if spec.mode == "realtime" else TAIL_TIMEOUT_S)
             except Exception as e:
                 ctx.emit("error", f"{type(e).__name__}: {e}")
             finally:
@@ -209,11 +259,12 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
                 ctx.emit("closed")
             await asyncio.sleep(0.05)  # thread-safe emits
             att = er.attempts[0]
-            ok = any(ev.kind in ("tgt_final", "final") for ev in att.rt.events)
+            ok = (any(ev.kind in ("tgt_final", "final") for ev in att.rt.events)
+                  and not any(ev.kind == "error" for ev in att.rt.events))
             att.status = er.status = "done" if ok else "error"
             if not ok and not att.error:
                 errs = [ev.text for ev in att.rt.events if ev.kind == "error"]
-                att.error = errs[0] if errs else "no translation received"
+                att.error = errs[0] if errs else "no transcript received"
             # store synthesized audio (concatenated in segment order) for playback / ASR-BLEU
             # arrival time + duration of every synthesized chunk (ms): exact playback simulation for EndOffset
             att.rt.request_summary["audio_chunks"] = [[round(t, 1), round(len(b) / 32.0, 1)] for t, _seg, b in ctx.audio_chunks]
@@ -230,14 +281,18 @@ async def run_live_ws(ws: WebSocket, build_engine_runs, active: dict[str, Run]) 
         x = np.frombuffer(bytes(src), dtype="<i2").astype(np.float32) / 32768.0
         # finer pause detection than ASR sessions: fluent speech rarely pauses for 350 ms, and the
         # segment-latency fallback needs every short pause as a reference point
-        s.vad_segments = [(round(a, 1), round(b, 1)) for a, b in energy_vad(x, 16000, VadConfig(min_silence_ms=200))]
+        s.vad_segments = (vad.snapshot(received_ms) if spec.mode == "realtime" else
+                          [(round(a, 1), round(b, 1)) for a, b in energy_vad(x, 16000, VadConfig(min_silence_ms=200))])
         s.onset_ms = s.vad_segments[0][0] if s.vad_segments else 0.0
         if spec.source != "file" and src:
             p = settings.AUDIO_DIR / f"mic-{run.id}.wav"
             _write_wav(p, bytes(src), 16000)
             run.audio = audio_mod.describe(p, name=f"Microphone {time.strftime('%H:%M:%S')}", audio_id=f"mic-{run.id}")
         run.status = "done" if any(er.status == "done" for er in run.engines) else "error"
-        rescore_translation(run)
+        if spec.mode == "realtime":
+            rescore_realtime(run)
+        else:
+            rescore_translation(run)
         storage.save_run(run)
         await send_q.put({"type": "done", "run_id": run.id})
     except WebSocketDisconnect:

@@ -20,7 +20,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY backend/pyproject.toml backend/uv.lock backend/
-RUN cd backend && uv sync --frozen --no-dev --extra entra --no-install-project
+RUN cd backend && uv sync --frozen --no-dev --extra entra --extra voice --no-install-project
 COPY backend/app backend/app
 COPY config config
 COPY samples samples

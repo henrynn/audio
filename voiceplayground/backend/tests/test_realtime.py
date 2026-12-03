@@ -12,8 +12,8 @@ from app.config import EngineConfig, Resource
 from app.metrics.realtime_score import count_revisions, score_realtime, wall_time
 from app.models import (Attempt, EngineRun, NormalizationOptions, RealtimeOptions, RealtimeResult,
                         RealtimeSession, RtEvent)
-from app.realtime.base import SessionContext
-from app.realtime.pcm import commit_schedule, energy_vad, resample
+from app.realtime.base import RealtimeEngine, SessionContext
+from app.realtime.pcm import StreamingVad, commit_schedule, energy_vad, resample
 from app.realtime.realtime_ws import RealtimeWsEngine
 
 
@@ -44,6 +44,123 @@ def test_commit_schedule_modes():
 
 def test_resample_length():
     assert len(resample(np.zeros(16000, np.float32), 16000, 24000)) == 24000
+
+
+@pytest.mark.parametrize("mode", ["vad", "interval", "end"])
+def test_microphone_ws_fanout_pause_commits_and_saved_recording(monkeypatch, tmp_path, mode):
+    import wave
+
+    from app import settings
+    from app.engines.registry import get_registry
+    from app.main import app
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "AUDIO_DIR", tmp_path)
+    monkeypatch.setattr(settings, "DB_PATH", tmp_path / "runs.db")
+    opened = []
+
+    class ProbeEngine(RealtimeEngine):
+        needs_commit = True
+
+        def __init__(self, rate):
+            super().__init__(EngineConfig(id="probe", type="probe"), None)
+            self.sample_rate = rate
+            self.audio = bytearray()
+            self.commits = []
+            self.closed = False
+
+        async def open(self, ctx, params):
+            self.ctx = ctx
+            ctx.emit("connected")
+
+        async def push(self, pcm, audio_end_ms):
+            self.audio.extend(pcm)
+            self.end = audio_end_ms
+            if len(self.audio) == len(pcm):
+                self.ctx.emit("partial", "hello")
+
+        async def commit(self, speech_end_ms):
+            self.commits.append((len(self.audio), speech_end_ms))
+            self.ctx.emit("final", "hello", seg_start_ms=0, seg_end_ms=speech_end_ms)
+
+        async def finish(self, timeout_s):
+            pass
+
+        async def close(self):
+            self.closed = True
+
+    def new_instance(engine_id):
+        engine = ProbeEngine(16000 if engine_id == "mock.rt.fast" else 24000)
+        opened.append(engine)
+        return engine
+
+    monkeypatch.setattr(get_registry(), "new_instance", new_instance)
+    client = TestClient(app)
+    tone = (np.sin(np.arange(16000) * 2 * np.pi * 300 / 16000) * 12000).astype("<i2").tobytes()
+    pcm = b"\0" * 6400 + tone + b"\0" * 25600  # 200 ms silence, 1 s speech, 800 ms silence
+    with client.websocket_connect("/api/live/ws") as ws:
+        ws.send_json({
+            "mode": "realtime", "source": "mic", "reference": "HELLO",
+            "engines": [{"engine_id": "mock.rt.fast"}, {"engine_id": "mock.rt.refined"}],
+            "normalization": {"lowercase": True},
+            "options": {"commit_mode": mode, "interval_ms": 500, "commit_delay_ms": 300},
+        })
+        ready = ws.receive_json()
+        assert ready["type"] == "ready" and ready["run"]["mode"] == "realtime"
+        assert ready["run"]["translation"] is None
+        rid = ready["run"]["id"]
+
+        def until(predicate):
+            while True:
+                message = ws.receive_json()
+                assert message["type"] != "error", message
+                if predicate(message):
+                    return message
+
+        ws.send_json({"type": "pause"})
+        until(lambda m: m["type"] == "progress" and m["session"]["paused"])
+        ws.send_bytes(b"\0" * 6400)  # paused input must not advance any engine
+        ws.send_json({"type": "resume"})
+        until(lambda m: m["type"] == "progress" and not m["session"]["paused"])
+        for offset in range(0, len(pcm), 640):
+            ws.send_bytes(pcm[offset:offset + 640])
+        until(lambda m: m["type"] == "progress" and m["session"]["sent_audio_ms"] == 2000)
+        if mode == "vad":
+            assert opened[0].commits and opened[0].commits[0][1] == pytest.approx(1260)
+        elif mode == "interval":
+            assert len(opened[0].commits) == 4
+        else:
+            assert not opened[0].commits
+        snap = client.get(f"/api/runs/{rid}/snapshot").json()
+        assert snap["realtime"]["audio_ms"] == 2000
+        ws.send_json({"type": "end"})
+        until(lambda m: m["type"] == "done")
+
+    run = client.get(f"/api/runs/{rid}").json()
+    assert run["status"] == "done"
+    assert run["realtime"]["source"] == "mic"
+    assert len(run["realtime"]["chunk_ends"]) == 100
+    assert run["realtime"]["pauses"][0][1] is not None
+    assert opened[0].commits[-1][1] == opened[1].commits[-1][1]
+    assert all(engine.closed for engine in opened)
+    assert len(opened[0].audio) == len(pcm)
+    assert len(opened[1].audio) == len(pcm) * 3 // 2
+    assert run["engines"][0]["metrics"]["text"]
+    with wave.open(str(tmp_path / f"mic-{rid}.wav")) as recording:
+        assert recording.getframerate() == 16000
+        assert recording.readframes(recording.getnframes()) == pcm
+    assert client.get(f"/api/audio/{run['audio']['id']}").status_code == 200
+
+
+def test_microphone_vad_handles_fragmented_frames_and_trailing_speech():
+    tone = (np.sin(np.arange(8000) * 2 * np.pi * 300 / 16000) * 12000).astype("<i2").tobytes()
+    vad = StreamingVad()
+    for offset in range(0, len(tone), 74):
+        vad.push(tone[offset:offset + 74])
+    assert vad.snapshot(500) == [(0.0, 500)]
+    assert not vad.segments
+    vad.push(b"\0" * 16000)
+    assert vad.snapshot(1000) == [(0.0, 560)]
 
 
 # ------------------------------------------------------------------ scoring

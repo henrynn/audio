@@ -84,6 +84,11 @@ export interface EngineMetrics {
   text?: string;
   detected_locales?: string[];
   speakers?: number | null;
+  diarization?: {
+    speakers_detected: number; labels: string[];
+    speakers_reference?: number; speaker_confusion?: number; mapping?: Record<string, string>;
+    turns_correct?: number; turns_total?: number;
+  };
   has_word_timestamps?: boolean;
   accuracy?: Accuracy;
   error_rate_stats?: Stats;
@@ -135,6 +140,7 @@ export interface RtEvent {
   seg?: number | null;
   audio_ms?: number | null;
   lang?: string | null;
+  speaker?: string | null;
 }
 
 export interface RealtimeOptions {
@@ -180,6 +186,7 @@ export interface Attempt {
     timings: Record<string, number | null>;
     request_summary: Record<string, unknown>;
     http_status: number | null;
+    segments?: { text: string; start_ms: number | null; end_ms: number | null; speaker: string | null }[];
   } | null;
   rt: { events: RtEvent[]; sample_rate: number | null; request_summary: Record<string, unknown> } | null;
 }

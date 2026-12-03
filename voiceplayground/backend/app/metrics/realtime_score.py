@@ -51,7 +51,8 @@ def join_finals(events: list[RtEvent]) -> str:
 
 
 def score_realtime(er: EngineRun, session: RealtimeSession, reference: str,
-                   opts: NormalizationOptions, live: bool = False) -> dict[str, Any]:
+                   opts: NormalizationOptions, live: bool = False,
+                   speakers: list[dict] | None = None) -> dict[str, Any]:
     """live=True: snapshot of a stream in progress (e.g. while paused). The trailing provisional
     partial is included in the scored text, and accuracy is against the reference prefix."""
     att = er.attempts[0] if er.attempts else None
@@ -62,6 +63,12 @@ def score_realtime(er: EngineRun, session: RealtimeSession, reference: str,
     out["attempts_ok"] = 1 if att.status == "done" else 0
     text = join_finals(evs)
     out["text"] = text
+    from .speakers import speaker_metrics
+
+    diar = speaker_metrics(((e.speaker, e.seg_start_ms, e.seg_end_ms) for e in evs if e.kind == "final"),
+                           speakers)
+    if diar:
+        out["diarization"] = diar
     out["errors"] = [e.text for e in evs if e.kind == "error"][:5]
 
     connected = next((e for e in evs if e.kind == "connected"), None)

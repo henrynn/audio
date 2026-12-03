@@ -4,6 +4,7 @@ import { pct } from "../format";
 import type { Normalization, Run } from "../types";
 import { NormalizationForm, StatusIcon } from "./common";
 import { DiffLegend, DiffView } from "./DiffView";
+import { SpeakerTranscript } from "./Speakers";
 
 /** Per-engine transcript (diff against the reference when present) + request details. */
 export function TranscriptsCard({ run }: { run: Run }) {
@@ -35,6 +36,12 @@ export function TranscriptsCard({ run }: { run: Run }) {
               ) : e.metrics?.text != null ? (
                 <div className="diff">{e.metrics.text || <i className="muted">(empty)</i>}</div>
               ) : null}
+              {e.metrics?.diarization && (
+                <details open>
+                  <summary className="small muted">By speaker</summary>
+                  <SpeakerTranscript engine={e} />
+                </details>
+              )}
               {details && (
                 <details>
                   <summary className="small muted">Request &amp; timings</summary>

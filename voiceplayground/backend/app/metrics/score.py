@@ -60,7 +60,7 @@ def _stats(values: list[float]) -> dict[str, float] | None:
 
 
 def score_engine(er: EngineRun, reference: str, opts: NormalizationOptions,
-                 audio_duration_ms: float | None) -> dict[str, Any]:
+                 audio_duration_ms: float | None, speakers: list[dict] | None = None) -> dict[str, Any]:
     ok = [a for a in er.attempts if a.status == "done" and a.result is not None]
     out: dict[str, Any] = {"attempts_ok": len(ok), "attempts_total": len(er.attempts)}
     if not ok:
@@ -71,6 +71,11 @@ def score_engine(er: EngineRun, reference: str, opts: NormalizationOptions,
     out["detected_locales"] = first.detected_locales
     out["speakers"] = first.speakers
     out["has_word_timestamps"] = any(w.start_ms is not None for w in first.words)
+    from .speakers import speaker_metrics
+
+    diar = speaker_metrics(((s.speaker, s.start_ms, s.end_ms) for s in first.segments), speakers)
+    if diar:
+        out["diarization"] = diar
 
     if reference.strip():
         acc = accuracy(reference, first.text, opts)

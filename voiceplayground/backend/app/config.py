@@ -55,11 +55,25 @@ class EngineConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)  # defaults, overridable per run
 
 
+class CommunicationProvider(BaseModel):
+    id: str
+    label: str
+    type: Literal["foundry_voice_agent"] = "foundry_voice_agent"
+    project_endpoint: str
+    agent_name: str
+    experiment_group: str | None = None
+    noise_mode: Literal[
+        "none", "azure_deep_noise_suppression",
+        "azure_deep_noise_suppression_headset", "azure_personal_noise_suppression",
+    ] | None = None
+
+
 class PlaygroundConfig(BaseModel):
     resources: dict[str, Resource] = Field(default_factory=dict)
     engines: list[EngineConfig] = Field(default_factory=list)
     # translation quality evaluation: {asr_engine, judge_resource, judge_deployment}
     evaluation: dict[str, Any] = Field(default_factory=dict)
+    communication: list[CommunicationProvider] = Field(default_factory=list)
     source: str = ""
 
 
@@ -76,4 +90,5 @@ def load_config() -> PlaygroundConfig:
     }
     engines = [EngineConfig(**e) for e in (raw.get("engines") or [])]
     return PlaygroundConfig(resources=resources, engines=engines, evaluation=raw.get("evaluation") or {},
+                            communication=raw.get("communication") or [],
                             source=str(path))

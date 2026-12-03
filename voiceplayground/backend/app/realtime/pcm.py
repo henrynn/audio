@@ -111,6 +111,43 @@ class Commit:
     speech_end_ms: float  # end of the speech this commit finalizes (latency reference)
 
 
+class StreamingVad:
+    """Causal energy VAD for mic commits; fixed threshold, unlike file-wide noise estimation."""
+
+    def __init__(self) -> None:
+        self.cfg = VadConfig()
+        self.pending = b""
+        self.frames = 0
+        self.start: float | None = None
+        self.end = 0.0
+        self.segments: list[tuple[float, float]] = []
+
+    def push(self, pcm: bytes) -> None:
+        self.pending += pcm
+        size = 16000 * self.cfg.frame_ms // 1000 * 2
+        while len(self.pending) >= size:
+            frame, self.pending = self.pending[:size], self.pending[size:]
+            x = np.frombuffer(frame, dtype="<i2").astype(np.float32) / 32768.0
+            now = self.frames * self.cfg.frame_ms
+            self.frames += 1
+            db = 10 * np.log10(float(np.mean(x ** 2)) + 1e-12)
+            if db > self.cfg.floor_db + self.cfg.margin_db:
+                if self.start is None:
+                    self.start = now
+                self.end = now + self.cfg.frame_ms
+            elif self.start is not None and now + self.cfg.frame_ms - self.end > self.cfg.min_silence_ms:
+                if self.end - self.start >= self.cfg.min_speech_ms:
+                    self.segments.append((max(0.0, self.start - self.cfg.pad_ms),
+                                          self.end + self.cfg.pad_ms))
+                self.start = None
+
+    def snapshot(self, audio_ms: float) -> list[tuple[float, float]]:
+        segments = list(self.segments)
+        if self.start is not None and self.end - self.start >= self.cfg.min_speech_ms:
+            segments.append((max(0.0, self.start - self.cfg.pad_ms), min(audio_ms, self.end + self.cfg.pad_ms)))
+        return segments
+
+
 def commit_schedule(
     segments: list[tuple[float, float]],
     audio_ms: float,

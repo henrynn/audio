@@ -46,19 +46,39 @@ export interface MicHandle {
   stop: () => void;
   level: () => number; // recent RMS 0..1
   setPaused: (p: boolean) => void;
+  settings: MediaTrackSettings;
 }
 
-/** Captures the default microphone and calls onChunk with 20 ms PCM16 @ 16 kHz. */
-export async function startMic(onChunk: (pcm: ArrayBuffer) => void): Promise<MicHandle> {
+/** Captures mono PCM16; defaults preserve the arenas' 16 kHz / 20 ms wire format. */
+export async function startMic(
+  onChunk: (pcm: ArrayBuffer) => void,
+  onError?: (message: string) => void,
+  format: { sampleRate: number; chunkMs: number; noiseSuppression?: boolean } = { sampleRate: RATE, chunkMs: 20 },
+): Promise<MicHandle> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Microphone capture requires a supported browser on localhost or HTTPS.");
+  }
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: {
+      channelCount: 1, echoCancellation: true,
+      noiseSuppression: format.noiseSuppression ?? true, autoGainControl: true,
+    },
   });
   const ctx = new AudioContext();
   const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-  await ctx.audioWorklet.addModule(url);
+  try {
+    await ctx.audioWorklet.addModule(url);
+    await ctx.resume();
+  } catch (error) {
+    stream.getTracks().forEach((t) => t.stop());
+    await ctx.close();
+    URL.revokeObjectURL(url);
+    throw error;
+  }
   const src = ctx.createMediaStreamSource(stream);
   const tap = new AudioWorkletNode(ctx, "tap");
-  const rs = new Resampler(ctx.sampleRate / RATE);
+  const rs = new Resampler(ctx.sampleRate / format.sampleRate);
+  const chunkSamples = Math.round(format.sampleRate * format.chunkMs / 1000);
   let buf: number[] = [];
   let rms = 0;
   let paused = false;
@@ -69,9 +89,9 @@ export async function startMic(onChunk: (pcm: ArrayBuffer) => void): Promise<Mic
     rms = 0.8 * rms + 0.2 * Math.sqrt(s / Math.max(1, f.length));
     if (paused) return;
     for (const v of f) buf.push(v);
-    while (buf.length >= CHUNK) {
-      onChunk(floatTo16(Float32Array.from(buf.slice(0, CHUNK))));
-      buf = buf.slice(CHUNK);
+    while (buf.length >= chunkSamples) {
+      onChunk(floatTo16(Float32Array.from(buf.slice(0, chunkSamples))));
+      buf = buf.slice(chunkSamples);
     }
   };
   src.connect(tap);
@@ -79,8 +99,22 @@ export async function startMic(onChunk: (pcm: ArrayBuffer) => void): Promise<Mic
   const mute = ctx.createGain();
   mute.gain.value = 0;
   tap.connect(mute).connect(ctx.destination);
+  let stopped = false;
+  for (const track of stream.getAudioTracks()) {
+    track.onended = () => { if (!stopped) onError?.("Microphone disconnected or permission was revoked."); };
+  }
+  tap.onprocessorerror = () => onError?.("Microphone audio processing failed.");
   return {
+    settings: stream.getAudioTracks()[0].getSettings(),
     stop: () => {
+      if (stopped) return;
+      stopped = true;
+      tap.onprocessorerror = null;
+      stream.getAudioTracks().forEach((t) => { t.onended = null; });
+      tap.port.onmessage = null;
+      src.disconnect();
+      tap.disconnect();
+      mute.disconnect();
       stream.getTracks().forEach((t) => t.stop());
       ctx.close();
       URL.revokeObjectURL(url);

@@ -33,10 +33,13 @@ function groupOf(e: EngineInfo): string {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** Short "what's customized" text for a collapsed row (language params excluded: shown at the top). */
+/** Engines that can label speakers expose a boolean `diarization` param. */
+export const supportsDiarization = (e: EngineInfo) => e.params.some((p) => p.name === "diarization");
+
+/** Short "what's customized" text for a collapsed row (language and diarization: shown as controls). */
 function summarize(e: EngineInfo, s: Selection): string {
   return e.params
-    .filter((p) => !LANGUAGE_PARAMS.has(p.name) && !same(s.params[p.name], e.defaults[p.name]))
+    .filter((p) => !LANGUAGE_PARAMS.has(p.name) && p.name !== "diarization" && !same(s.params[p.name], e.defaults[p.name]))
     .map((p) => `${p.name.replace(/_/g, " ")}=${Array.isArray(s.params[p.name]) ? (s.params[p.name] as unknown[]).length + " items" : String(s.params[p.name])}`)
     .join(" · ");
 }
@@ -103,6 +106,20 @@ export function EngineSelector(props: {
   };
   const available = engines.filter((e) => !e.problems.length);
   const open = engines.find((e) => e.id === drawer) ?? null;
+  const byId = new Map(engines.map((e) => [e.id, e]));
+  const diarSel = selections.filter((s) => { const e = byId.get(s.engine_id); return e && supportsDiarization(e); });
+  const allDiar = diarSel.length > 0 && diarSel.every((s) => Boolean(s.params.diarization));
+  const setDiar = (pred: (s: Selection) => boolean, on: boolean) =>
+    onChange(selections.map((s) => (pred(s) ? { ...s, params: { ...s.params, diarization: on } } : s)));
+  const toggleRowDiar = (e: EngineInfo, mine: Selection[]) => {
+    if (!mine.length) {
+      const s = newSelection(e);
+      onChange([...selections, { ...s, params: { ...s.params, diarization: true } }]);
+      return;
+    }
+    const on = !mine.every((s) => Boolean(s.params.diarization));
+    setDiar((s) => s.engine_id === e.id, on);
+  };
 
   return (
     <div>
@@ -113,6 +130,14 @@ export function EngineSelector(props: {
         ])}>Select all configured</button>
         <span className="muted">·</span>
         <button className="btn link" onClick={() => onChange([])}>Clear</button>
+        {engines.some(supportsDiarization) && (
+          <label className="diar-all" title="Turn speaker diarization on or off for every selected engine that supports it">
+            <input type="checkbox" checked={allDiar} disabled={!diarSel.length}
+              onChange={(ev) => setDiar((s) => diarSel.includes(s), ev.target.checked)} />
+            Speaker diarization
+            <span className="muted">{diarSel.length ? ` (${diarSel.length} selected support it)` : " (select an engine with a Speakers tag)"}</span>
+          </label>
+        )}
       </div>
       {[...groups.entries()].map(([g, list]) => (
         <div className="engine-group" key={g}>
@@ -140,6 +165,17 @@ export function EngineSelector(props: {
                       </span>
                     )}
                   </span>
+                  {supportsDiarization(e) && (() => {
+                    const on = mine.length > 0 && mine.every((s) => Boolean(s.params.diarization));
+                    return (
+                      <button type="button" className={`pill diar ${on ? "on" : ""}`} disabled={disabled}
+                        aria-pressed={on}
+                        title={on ? "Speaker diarization is on: click to turn off" : "This engine can label speakers: click to turn diarization on"}
+                        onClick={() => toggleRowDiar(e, mine)}>
+                        {on ? "✓ Speakers" : "Speakers"}
+                      </button>
+                    );
+                  })()}
                   {e.region && <span className="badge">{e.region}</span>}
                   <button
                     className="btn icon"

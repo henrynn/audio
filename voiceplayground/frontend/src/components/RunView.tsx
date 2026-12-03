@@ -5,6 +5,7 @@ import type { EngineRun, Run } from "../types";
 import { ChartCard, HBarChart, HStackChart, Scatter } from "./charts/charts";
 import { StatusIcon } from "./common";
 import { RescoreCard, TranscriptsCard } from "./RunCards";
+import { DiarCells, DiarHeads } from "./Speakers";
 
 type SortKey = "label" | "err" | "cer" | "e2e" | "e2e90" | "upload" | "first" | "rtf";
 
@@ -107,6 +108,7 @@ export function RunView({ run, onUpdate }: { run: Run; onUpdate?: (r: Run) => vo
                 {th("first", "First token", "First streamed text delta (stream=true engines only)")}
                 {th("rtf", "RTF", "(E2E − upload) / audio duration")}
                 <th>Locale</th>
+                <DiarHeads run={run} />
               </tr>
             </thead>
             <tbody>
@@ -128,6 +130,7 @@ export function RunView({ run, onUpdate }: { run: Run; onUpdate?: (r: Run) => vo
                     {td("first", lat(e, "first_token_ms")?.p50, ms)}
                     {td("rtf", e.metrics?.rtf?.p50, (v) => num(v))}
                     <td>{e.metrics?.detected_locales?.join(", ") || "–"}</td>
+                    <DiarCells run={run} engine={e} />
                   </tr>
                 );
               })}

@@ -11,7 +11,7 @@
 |---|---|---|---|
 | [voice-agent-realtime](./voice-agent-realtime) | Browser voice assistant on the Azure OpenAI / AI Foundry Realtime API: WebRTC realtime voice, tool calling, Chinese UI | Node.js, WebRTC, Realtime API | ✅ Runnable |
 | [voice-agent-voicelive](./voice-agent-voicelive) | Windows local voice assistant on Azure Voice Live: browser console, device control, camera understanding | Node.js, Python, Voice Live | ✅ Runnable |
-| [voiceplayground](./voiceplayground) | Compare Azure batch/realtime speech recognition and speech translation: accuracy, latency, microphone input and run history | Python, React, Azure Speech, Azure OpenAI | ✅ Runnable |
+| [voiceplayground](./voiceplayground) | Compare Azure speech recognition, translation and live voice agents: microphone input, turn detection, noise profiles, accuracy and latency | Python, React, Azure Speech, Azure OpenAI, Foundry Voice Agents | ✅ Runnable |
 | [meeting-summary](./meeting-summary) | Meeting assistant: Azure Speech Fast Transcription plus GPT analysis for transcripts, images and summaries | Python, Streamlit, Azure Speech | ✅ Runnable |
 | [speech-to-text](./speech-to-text) | Azure Speech SDK experiments: continuous recognition, incremental text stitching, translation | Python, Speech SDK | 🧪 Experimental |
 

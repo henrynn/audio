@@ -65,14 +65,16 @@ def snapshot_realtime(run: Run) -> Run:
     assert run.realtime is not None
     snap = run.model_copy(deep=True)
     for er in snap.engines:
-        er.metrics = score_realtime(er, snap.realtime, snap.reference, snap.normalization, live=True)
+        er.metrics = score_realtime(er, snap.realtime, snap.reference, snap.normalization, live=True,
+                                   speakers=snap.audio.get("speakers"))
     return snap
 
 
 def rescore_realtime(run: Run) -> None:
     assert run.realtime is not None
     for er in run.engines:
-        er.metrics = score_realtime(er, run.realtime, run.reference, run.normalization)
+        er.metrics = score_realtime(er, run.realtime, run.reference, run.normalization,
+                                    speakers=run.audio.get("speakers"))
 
 
 async def execute_realtime(run: Run) -> None:

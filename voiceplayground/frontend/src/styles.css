@@ -237,3 +237,20 @@ table.list th, table.list td { text-align: left; padding: 7px 8px; border-bottom
 table.list tr.clickable { cursor: pointer; }
 table.list tr.clickable:hover { background: var(--surface-2); }
 code { font-family: Consolas, monospace; font-size: 12px; background: var(--surface-2); padding: 1px 4px; border-radius: 3px; }
+
+/* speaker diarization controls */
+.diar-all { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; cursor: pointer; }
+.diar-all input { margin: 0; }
+.pill.diar {
+  font: inherit; font-size: 12px; line-height: 1; padding: 5px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px dashed var(--border); background: transparent; color: var(--text-secondary); white-space: nowrap;
+}
+.pill.diar:hover:not(:disabled) { color: var(--text-primary); border-style: solid; }
+.pill.diar.on { border: 1px solid var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 600; }
+.pill.diar:disabled { opacity: .5; cursor: default; }
+.spk { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
+.spk-0 { background: #2b6fd61f; color: #1f57ad; } .spk-1 { background: #d9822b24; color: #9a5512; }
+.spk-2 { background: #2f9e6a22; color: #1f7550; } .spk-3 { background: #8e5bd222; color: #6a3fae; }
+.spk-4 { background: #c2410c1f; color: #9a3412; } .spk-5 { background: #0e74901f; color: #0e5a70; }
+.speaker-lines { display: grid; gap: 4px; padding: 6px 0 4px; line-height: 1.55; }
+.speaker-lines .mono { font-variant-numeric: tabular-nums; display: inline-block; min-width: 32px; }

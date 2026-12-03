@@ -229,6 +229,8 @@ class FastMAI(FastTranscriptionBase):
             if opts:
                 em["modelOptions"] = opts
         d["enhancedMode"] = em
+        if "diarization" in d:
+            d["diarization"].pop("maxSpeakers", None)  # "maxSpeakers is not supported for MAI transcription yet"
         if (p.get("locale") or "").strip():
             d["locales"] = [p["locale"].strip()]
         return d

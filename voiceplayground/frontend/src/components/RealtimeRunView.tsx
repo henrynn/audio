@@ -6,6 +6,7 @@ import { ChartCard, HBarChart, Scatter } from "./charts/charts";
 import { Timeline } from "./charts/Timeline";
 import { StatusIcon } from "./common";
 import { RescoreCard, TranscriptsCard } from "./RunCards";
+import { DiarCells, DiarHeads } from "./Speakers";
 
 type SortKey = "label" | "err" | "ttft" | "final" | "final90" | "e2e" | "connect" | "rev";
 
@@ -175,6 +176,7 @@ export function RealtimeMetricsTable({ run, live = false }: { run: Run; live?: b
             {live && <th>Finals</th>}
             {th("connect", "Connect", "Session setup, excluded from other latencies")}
             <th title="partial updates / revisions (partials that rewrite instead of extend)">Partials / rev.</th>
+            <DiarHeads run={run} />
           </tr>
         </thead>
         <tbody>
@@ -194,6 +196,7 @@ export function RealtimeMetricsTable({ run, live = false }: { run: Run; live?: b
                 {live && <td>{e.metrics?.finals ?? 0}</td>}
                 {td("connect", lat(e, "connect_ms")?.p50, ms)}
                 <td>{e.metrics?.partials != null ? `${e.metrics.partials} / ${e.metrics.revisions}` : "–"}</td>
+                <DiarCells run={run} engine={e} />
               </tr>
             );
           })}

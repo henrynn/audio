@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import audio as audio_mod
 from . import runner, settings, storage
+from .communication import router as communication_router
 from .login import LoginMiddleware
 from .engines.registry import get_registry
 from .models import (EngineRun, EngineRunRequest, NormalizationOptions, RealtimeOptions,
@@ -25,6 +26,8 @@ from .models import (EngineRun, EngineRunRequest, NormalizationOptions, Realtime
 
 app = FastAPI(title="voiceplayground", version="0.1.0")
 app.add_middleware(LoginMiddleware)  # no-op unless APP_USERNAME / APP_PASSWORD are set
+
+app.include_router(communication_router)
 
 
 @app.on_event("startup")
@@ -160,7 +163,7 @@ def _new_run(mode: str, audio: dict[str, Any], reference: str, norm: Normalizati
     return Run(
         id=time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
         created_at=time.time(), mode=mode,
-        audio={k: audio[k] for k in ("id", "name", "path", "size", "mime", "duration_ms")},
+        audio={k: audio[k] for k in ("id", "name", "path", "size", "mime", "duration_ms", "speakers") if k in audio},
         reference=reference, normalization=norm, engines=engines, **kw,
     )
 
@@ -230,7 +233,7 @@ async def create_realtime_run(req: RealtimeRunRequest):
 
 @app.websocket("/api/live/ws")
 async def live_ws(ws: WebSocket):
-    """Live translation session (microphone or browser-paced file). See translate/session.py."""
+    """Browser-fed translation or realtime ASR session. See translate/session.py."""
     from .translate.session import run_live_ws
 
     await run_live_ws(ws, _engine_runs, ACTIVE)

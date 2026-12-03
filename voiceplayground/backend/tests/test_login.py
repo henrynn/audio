@@ -19,14 +19,15 @@ def test_open_when_not_configured(monkeypatch):
     assert TestClient(app).get("/api/health").status_code == 200
 
 
-def test_requires_login(client):
+@pytest.mark.parametrize("websocket_path", ["/api/live/ws", "/api/communication/ws"])
+def test_requires_login(client, websocket_path):
     assert client.get("/api/health").status_code == 401
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"].startswith("/login")
     assert client.get("/healthz").status_code == 200
     assert b"Sign in" in client.get("/login").content
     with pytest.raises(WebSocketDisconnect) as e:
-        with client.websocket_connect("/api/live/ws") as ws:
+        with client.websocket_connect(websocket_path) as ws:
             ws.receive_text()
     assert e.value.code == 4401
 

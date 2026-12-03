@@ -1,4 +1,5 @@
 import type { AudioInfo, EngineInfo, Normalization, RealtimeOptions, Run, RunSummary, Sample } from "./types";
+import type { CommunicationProvider, ConversationRecord } from "./live/conversation";
 
 async function j<T>(res: Response, requestUrl = res.url): Promise<T> {
   if (res.status === 401 && requestUrl.includes("/api/")) {
@@ -22,6 +23,9 @@ export type UploadProgress =
   | { stage: "processing" };
 
 export const api = {
+  communicationProviders: () => fetch("/api/communication/providers").then(j<CommunicationProvider[]>),
+  conversations: () => fetch("/api/communication/sessions").then(j<ConversationRecord[]>),
+  communicationWsUrl: () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/communication/ws`,
   health: () => fetch("/api/health").then(j<{ ok: boolean; config: string; engines: number; config_errors: string[]; mock: boolean; login?: boolean }>),
   engines: (mode = "batch") => fetch(`/api/engines?mode=${mode}`).then(j<EngineInfo[]>),
   reloadEngines: () => fetch("/api/engines/reload", { method: "POST" }).then(j<{ engines: number; config_errors: string[] }>),
