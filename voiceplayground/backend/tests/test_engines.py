@@ -47,7 +47,8 @@ FAST_RESPONSE = {
 }
 
 
-async def test_fast_mai_request_and_parse(monkeypatch):
+@pytest.mark.parametrize("override", [{}, {"model": "MAI-Transcribe-1.5"}])
+async def test_fast_mai_request_and_parse(monkeypatch, override):
     seen = {}
 
     def handler(req: httpx.Request):
@@ -57,13 +58,13 @@ async def test_fast_mai_request_and_parse(monkeypatch):
         return httpx.Response(200, json=FAST_RESPONSE)
 
     fake_client(monkeypatch, fast_transcription, handler)
-    cfg = EngineConfig(id="m", type="fast_mai", resource="s", params={"model": "MAI-Transcribe-2"})
+    cfg = EngineConfig(id="m", type="fast_mai", resource="s")
     eng = FastMAI(cfg, SPEECH)
-    res = await eng.transcribe(SAMPLE, {**eng.defaults(), "transcribe_style": "clean", "locale": "en"})
+    res = await eng.transcribe(SAMPLE, {**eng.defaults(), **override, "transcribe_style": "clean", "locale": "en"})
     assert seen["url"].endswith("/speechtotext/transcriptions:transcribe?api-version=2025-10-15")
     assert seen["key"] == "k1"
     assert seen["def"]["enhancedMode"] == {
-        "enabled": True, "model": "MAI-Transcribe-2",
+        "enabled": True, "model": "MAI-Transcribe-2.5",
         "modelOptions": {"transcribeStyle": "clean", "timestamps": "word"},
     }
     assert seen["def"]["locales"] == ["en"]

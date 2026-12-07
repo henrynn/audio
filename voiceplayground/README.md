@@ -19,7 +19,7 @@ the plan: repeated runs with statistics for realtime, and word-level latency.
 三者共用同步文件转写接口 `POST /speechtotext/transcriptions:transcribe`，本项目使用
 `api-version=2025-10-15`。这里的“快速转写”不是异步 Batch Transcription，也不是实时音频流识别。
 
-| Feature | 功能项 | [Azure Transcribe / Fast Transcription][fast-guide] | [Azure LLM Speech][llm-guide] | [MAI-Transcribe-2][mai-guide] |
+| Feature | 功能项 | [Azure Transcribe / Fast Transcription][fast-guide] | [Azure LLM Speech][llm-guide] | [MAI-Transcribe-2.5][mai-guide] |
 |---|---|---|---|---|
 | Transcription | 转写 | ✅ 通用语音识别，默认模型 | ✅ LLM 驱动，当前服务版本为 11-2026 | ✅ Microsoft AI 语音转写模型 |
 | Translation | 文件语音翻译 | ❌ | 服务支持 `task: translate`；本项目未接入 | ❌ |
@@ -33,12 +33,12 @@ the plan: repeated runs with statistics for realtime, and word-level latency.
 | Segment-level timestamps | 分段时间戳 | ✅ 解析服务返回的分段起止时间 | ✅ 转写任务支持 | ✅ `timestamps: segment` / `word` |
 | Word-level timestamps | 词级时间戳 | ✅ 解析 `phrases[].words` | ✅ 转写任务支持；翻译任务无词级时间戳 | ✅ `timestamps: word`，项目默认开启 |
 | Transcript style | 转写风格 | 默认 display 文本 | 可用格式提示词要求 lexical / verbatim | ✅ `verbatim` / `clean` |
-| Language support | 支持语言 | 按 [Fast Transcription 语言表][language-guide] 配置 | 官方说明 100+ 语言，locale 清单见[语言表][language-guide] | 官方列出 60 种语言；使用语言代码，不把 locale 数等同语言数 |
-| Region support | 覆盖区域 | 见[区域表][region-guide]的 Fast transcription 列 | 官方区域表列出 7 个区域 | 官方区域表列出 9 个区域；项目内置检查仍为 8 个，见下方说明 |
+| Language support | 支持语言 | 按 [Fast Transcription 语言表][language-guide] 配置 | 官方说明 100+ 语言，locale 清单见[语言表][language-guide] | 官方列出 65 种语言；使用语言代码，不把 locale 数等同语言数 |
+| Region support | 覆盖区域 | 见[区域表][region-guide]的 Fast transcription 列 | 官方区域表列出 7 个区域 | [MAI 模型指南][mai-guide]列出 9 个区域，包括 `centralus` |
 | Maximum audio | 文件大小 / 时长 | 当前指南与配额页：**<500 MB 且 <5 小时**；存在 REST 文档差异 | **<500 MB 且 <5 小时**，不是二者任选其一 | 模型指南引用 REST 限制；未在本项目验证上限，不承诺截图中的“时长无限制” |
 | Supported format | 输入格式 | WAV、MP3、OGG/OPUS、FLAC、WMA、AAC、AMR、WebM 等；取决于编码 | 同左；服务也列出 WAV 内 A-law / μ-law、SPEEX | WAV、MP3、FLAC；建议 mono |
 | Accuracy / speed | 准确率与速度 | 用同一音频实测 WER / CER / MER、E2E、RTF 和重复运行 p50/p90 | 同左；上下文能力不等于每个样本都更准确 | 同左；不将榜单排名或“最高倍速”当作本项目测量结论 |
-| Playground engine | 项目配置 | `fast_default` | `fast_llm`，目前固定 `task: transcribe` | `fast_mai` + `model: MAI-Transcribe-2` |
+| Playground engine | 项目配置 | `fast_default` | `fast_llm`，目前固定 `task: transcribe` | `fast_mai` + `model: MAI-Transcribe-2.5` |
 
 - **项目接入边界。** Batch Arena 直接上传文件，没有按模型自动转码；文件扩展名能上传，不代表其编码
   一定被每个服务接受。LLM Speech 文件翻译尚未接入，现有 Translation Arena 比较的是
@@ -47,8 +47,6 @@ the plan: repeated runs with statistics for realtime, and word-level latency.
   但当前 [REST 2025-10-15 参考][transcribe-rest]的 `audio` 字段仍写 <250 MB、<2 小时，
   MAI 模型指南又引用该字段。本文保留这个差异；长文件或开启 diarization 时，应按实际模型、区域和
   API 响应验证，不宣称已支持上限或无限时长。
-- **MAI 区域检查。** 官方表比项目内置列表多了 `centralus`。确认资源支持后，可在引擎配置
-  `params` 中设置 `skip_region_check: true` 跳过旧列表检查；这不保证服务调用一定成功。
 - **Prompt 的边界。** 官方总览表的 Custom prompting 行与具体使用指南表述不一致；本项目实际发送
   `enhancedMode.prompt`，仅按指南用于 lexical / verbatim 等输出格式，不承诺通用任务或任意改写。
 
@@ -104,7 +102,7 @@ MAI Streaming 则是独立的预览模型；本项目同时实现 Speech SDK 与
 |---|---|---|
 | Fast transcription | Azure Transcribe (default) | `fast_default` |
 | Fast transcription + enhanced mode | Azure LLM Speech (optional output-format prompt) | `fast_llm` |
-| Fast transcription + enhanced mode | MAI-Transcribe-2 / MAI-Transcribe-1.5 (verbatim/clean, timestamps) | `fast_mai` |
+| Fast transcription + enhanced mode | MAI-Transcribe-2.5 (verbatim/clean, timestamps) | `fast_mai` |
 | Azure OpenAI `/audio/transcriptions` | gpt-transcribe, gpt-4o-transcribe, gpt-4o-mini-transcribe, gpt-4o-transcribe-diarize, whisper (optional `stream=true`) | `aoai_audio` |
 | Mock | Local simulated engines for trying the UI without Azure | `mock_batch` |
 
@@ -605,7 +603,7 @@ Engines that can label speakers show a **Speakers** tag in the engine list. Clic
 |---|---|---|
 | Realtime | Speech real-time standard, mono and multi post-refinement | Uses ConversationTranscriber. Open-range language detection is not supported there, so multi refinement falls back to continuous LID over `candidate_locales`. |
 | Realtime | not MAI-2 streaming, gpt-realtime-whisper, gpt-live-transcribe | MAI-2 streaming returns empty speaker IDs. The realtime WebSocket APIs return none. |
-| Batch | Fast transcription, LLM Speech, MAI-Transcribe-2 | MAI rejects `maxSpeakers`, so it is not sent. `gpt-4o-transcribe-diarize` diarizes by model choice. |
+| Batch | Fast transcription, LLM Speech, MAI-Transcribe-2.5 | MAI rejects `maxSpeakers`, so it is not sent. `gpt-4o-transcribe-diarize` diarizes by model choice. |
 
 Things to know:
 - **Latency cost (realtime).** ConversationTranscriber holds each final until it has assigned a speaker. On the dialogue samples, Final p50 went from about 0.9 s to 4 s for standard, and to about 10 s with post-refinement. Partials still arrive early.

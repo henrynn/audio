@@ -18,7 +18,7 @@
 | Realtime（可选） | Custom Speech 端点 | Speech SDK `endpoint_id` | GA | 领域定制对比 |
 | Batch（同步） | **Fast transcription**（默认 “Azure Transcribe”） | `POST {res}.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15` | GA | < 2h、< 300MB；同步返回、快于实时 |
 | Batch（同步） | **LLM Speech**（Azure LLM Speech 11-2026） | 同上 endpoint，`definition.enhancedMode = {enabled:true, task:"transcribe", prompt?}` | — | 100+ 语种自动检测；prompt 仅用于输出格式（lexical / verbatim）；< 5h、< 500MB |
-| Batch（同步） | **MAI-Transcribe-2** / MAI-Transcribe-1.5 | 同上 endpoint，`enhancedMode = {enabled:true, model:"MAI-Transcribe-2", modelOptions:{transcribeStyle, timestamps}}` | — | `transcribeStyle`: verbatim（默认）/ clean；词级时间戳；不支持多声道 |
+| Batch（同步） | **MAI-Transcribe-2.5** | 同上 endpoint，`enhancedMode = {enabled:true, model:"MAI-Transcribe-2.5", modelOptions:{transcribeStyle, timestamps}}` | — | `transcribeStyle`: verbatim（默认）/ clean；词级时间戳；不支持多声道 |
 | Batch（同步） | **gpt-transcribe** | Azure OpenAI `POST /openai/v1/audio/transcriptions` | — | 离线文件转写，≤25MB |
 | Batch（同步） | gpt-4o-transcribe / gpt-4o-mini-transcribe（2025-12-15）/ gpt-4o-transcribe-diarize / whisper | 同上 | Preview（whisper 除外） | ≤25MB |
 | Batch（异步） | **Batch transcription**（base / custom model） | `POST .../speechtotext/transcriptions:submit?api-version=2024-11-15` + 轮询/Webhook | GA | 需 Blob URL；分钟~小时级，适合大批量而非延迟对比 |
@@ -68,14 +68,14 @@ speech_config.set_property(speechsdk.PropertyId.SpeechServiceResponse_PostProces
 { "locales": ["zh-CN"] }
 // LLM Speech
 { "enhancedMode": { "enabled": true, "task": "transcribe", "prompt": ["Output must be in lexical format."] } }
-// MAI-Transcribe-2
-{ "enhancedMode": { "enabled": true, "model": "MAI-Transcribe-2",
+// MAI-Transcribe-2.5
+{ "enhancedMode": { "enabled": true, "model": "MAI-Transcribe-2.5",
                     "modelOptions": { "transcribeStyle": "verbatim", "timestamps": "word" } },
   "phraseList": { "phrases": [] } }
 ```
 功能矩阵（官方）：
 
-| 功能 | Azure Transcribe | LLM Speech | MAI-Transcribe-2 |
+| 功能 | Azure Transcribe | LLM Speech | MAI-Transcribe-2.5 |
 |---|---|---|---|
 | 翻译 | ❌ | ✅ | ❌ |
 | Diarization | ✅ | ✅ | ✅ |

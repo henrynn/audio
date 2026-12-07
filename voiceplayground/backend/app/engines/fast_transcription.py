@@ -4,7 +4,7 @@ All variants share ``POST {endpoint}/speechtotext/transcriptions:transcribe``; t
 selected through the ``definition`` JSON:
   * default  -> Azure Transcribe (no enhancedMode)
   * llm      -> Azure LLM Speech (enhancedMode.task = transcribe)
-  * mai      -> MAI-Transcribe-2 / 1.5 (enhancedMode.model)
+  * mai      -> MAI-Transcribe-2.5 (enhancedMode.model)
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ API_VERSION = "2025-10-15"
 # https://learn.microsoft.com/azure/ai-services/speech-service/regions (updated 2026-11-20).
 # Set params.skip_region_check: true in engines.yaml to bypass when Microsoft adds regions.
 LLM_SPEECH_REGIONS = {"centralindia", "eastus", "northeurope", "southeastasia", "westeurope", "westus", "westus2"}
-MAI_TRANSCRIBE_REGIONS = LLM_SPEECH_REGIONS | {"swedencentral"}
+MAI_TRANSCRIBE_REGIONS = LLM_SPEECH_REGIONS | {"centralus", "swedencentral"}
+MAI_DEFAULT_MODEL = "MAI-Transcribe-2.5"
 
 
 def _region_problem(engine, regions: set[str], feature: str) -> list[str]:
@@ -207,27 +208,25 @@ class FastMAI(FastTranscriptionBase):
     @classmethod
     def param_schema(cls, cfg: EngineConfig) -> list[Param]:
         return [
-            Param("model", "enum", cfg.params.get("model", "MAI-Transcribe-2"),
-                  ["MAI-Transcribe-2", "MAI-Transcribe-1.5"]),
+            Param("model", "enum", MAI_DEFAULT_MODEL, [MAI_DEFAULT_MODEL]),
             Param("locale", "string", "", help="Single language code (e.g. zh); empty = auto"),
             Param("transcribe_style", "enum", "verbatim", ["verbatim", "clean"],
-                  help="MAI-Transcribe-2 only"),
+                  help="Verbatim or cleaned transcript"),
             Param("timestamps", "enum", "word", ["none", "segment", "word"],
-                  help="MAI-Transcribe-2 only"),
+                  help="Timing granularity"),
             *_common_params(),
         ]
 
     def _definition(self, p):
         d = super()._definition(p)
-        em: dict[str, Any] = {"enabled": True, "model": p.get("model") or "MAI-Transcribe-2"}
-        if em["model"] == "MAI-Transcribe-2":
-            opts = {}
-            if p.get("transcribe_style"):
-                opts["transcribeStyle"] = p["transcribe_style"]
-            if p.get("timestamps"):
-                opts["timestamps"] = p["timestamps"]
-            if opts:
-                em["modelOptions"] = opts
+        em: dict[str, Any] = {"enabled": True, "model": MAI_DEFAULT_MODEL}
+        opts = {}
+        if p.get("transcribe_style"):
+            opts["transcribeStyle"] = p["transcribe_style"]
+        if p.get("timestamps"):
+            opts["timestamps"] = p["timestamps"]
+        if opts:
+            em["modelOptions"] = opts
         d["enhancedMode"] = em
         if "diarization" in d:
             d["diarization"].pop("maxSpeakers", None)  # "maxSpeakers is not supported for MAI transcription yet"

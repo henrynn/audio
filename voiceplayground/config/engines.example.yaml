@@ -89,15 +89,9 @@ engines:
 
   - id: bt.fast.mai2
     type: fast_mai
-    label: MAI-Transcribe-2
+    label: MAI-Transcribe-2.5
     resource: speech_main
-    params: { model: MAI-Transcribe-2 }
-
-  - id: bt.fast.mai15
-    type: fast_mai
-    label: MAI-Transcribe-1.5
-    resource: speech_main
-    params: { model: MAI-Transcribe-1.5 }
+    params: { model: MAI-Transcribe-2.5 }
 
   # ---------- Azure OpenAI /audio/transcriptions ----------
   # `deployment` = your deployment name; model_family helps pick valid options.

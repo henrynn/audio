@@ -34,8 +34,7 @@
 |---|---|---|---|---|
 | `bt.fast.default` | Fast transcription（Azure Transcribe） | `transcriptions:transcribe` | locales、diarization、phrase list | M1 |
 | `bt.fast.llm` | LLM Speech（enhancedMode） | 同上 | prompt（lexical/verbatim）、locales | M1 |
-| `bt.fast.mai2` | MAI-Transcribe-2 | 同上 `enhancedMode.model` | transcribeStyle verbatim/clean、timestamps、phrase list、locale | M1 |
-| `bt.fast.mai15` | MAI-Transcribe-1.5 | 同上 | 同上 | M1 |
+| `bt.fast.mai2` | MAI-Transcribe-2.5 | 同上 `enhancedMode.model` | transcribeStyle verbatim/clean、timestamps、phrase list、locale | M1 |
 | `bt.aoai.gpt-transcribe` | gpt-transcribe | `/openai/v1/audio/transcriptions` | language、prompt | M1 |
 | `bt.aoai.gpt4o` / `gpt4o-mini` / `gpt4o-diarize` / `whisper` | gpt-4o 系列 / whisper | 同上 | language、prompt、stream | M1 |
 | `bt.batch.base` / `bt.batch.whisper` | 异步 Batch transcription | `transcriptions:submit` + 轮询 | locale、model | M4 |
@@ -50,7 +49,7 @@
 - 后端统一使用单调时钟 `t`（`time.perf_counter_ns`），所有引擎在同一进程内计时。
 - **1x 实时节拍推流**：文件源按真实时长分片（默认 20ms）推送；第 k 个分片在 `t0 + k·20ms` 发送。由此音频位置 `p` 与墙钟一一对应：`T(p) = t0 + p`。
 - **语音起点** `onset`：对源音频跑 VAD（Silero）得到首个语音帧。
-- **参考词时间戳** `e_w`：优先用数据集自带对齐；否则用 CTC forced aligner（torchaudio MMS_FA）对参考文本强制对齐；仍不可用时退化为“MAI-Transcribe-2 batch 词级时间戳”（报告中注明来源）。
+- **参考词时间戳** `e_w`：优先用数据集自带对齐；否则用 CTC forced aligner（torchaudio MMS_FA）对参考文本强制对齐；仍不可用时退化为“MAI-Transcribe-2.5 batch 词级时间戳”（报告中注明来源）。
 - 单独测量并展示 **网络 RTT**（WebSocket ping / HTTP HEAD）与 **建连耗时**，不计入识别延迟，便于解释区域差异。
 
 ### 2.2 Realtime 指标
