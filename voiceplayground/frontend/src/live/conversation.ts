@@ -1,12 +1,15 @@
 export interface CommunicationProvider {
   id: string;
   label: string;
-  type: "foundry_voice_agent";
+  type: "foundry_voice_agent" | "voice_live" | "speech_cascade" | "gpt_live";
   project_endpoint: string;
   agent_name: string;
   problems: string[];
   experiment_group: string | null;
   noise_mode: SessionOptions["noise_reduction"] | null;
+  voices: string[];
+  deployment: string;
+  web_search: boolean;
 }
 
 export interface ConversationEvent {
@@ -17,6 +20,8 @@ export interface ConversationEvent {
   response_id: string | null;
   latency_ms: number | null;
   backchannel: boolean;
+  start_ms?: number | null;
+  end_ms?: number | null;
 }
 
 export interface SessionOptions {
@@ -54,6 +59,7 @@ export interface ConversationRecord {
   label: string;
   variant: string;
   agent_name: string;
+  route?: CommunicationProvider["type"];
   status: "connecting" | "running" | "done" | "error" | "disconnected";
   conversation_id: string | null;
   connect_ms: number | null;
@@ -74,13 +80,14 @@ export class ConversationPlayer {
   private ctx = new AudioContext({ sampleRate: 24000 });
   private nodes = new Set<AudioBufferSourceNode>();
   private next = 0;
+  private lastMediaEnd: number | null = null;
   private closed = false;
 
   resume() { return this.ctx.resume(); }
 
   isPlaying() { return this.nodes.size > 0; }
 
-  push(pcm: ArrayBuffer) {
+  push(pcm: ArrayBuffer, timeline?: { start: number; end: number }) {
     if (this.closed || !pcm.byteLength) return;
     if (pcm.byteLength % 2) throw new Error("Incomplete PCM16 audio from the server.");
     const samples = new DataView(pcm);
@@ -91,7 +98,13 @@ export class ConversationPlayer {
     node.buffer = buffer;
     node.connect(this.ctx.destination);
     node.onended = () => { this.nodes.delete(node); node.disconnect(); };
-    const at = Math.max(this.ctx.currentTime + 0.02, this.next);
+    if (timeline && (!Number.isFinite(timeline.start) || !Number.isFinite(timeline.end) || timeline.end < timeline.start)) {
+      node.disconnect();
+      throw new Error("Invalid GPT Live audio timeline.");
+    }
+    const gap = timeline && this.lastMediaEnd != null ? Math.max(0, timeline.start - this.lastMediaEnd) / 1000 : 0;
+    const at = Math.max(this.ctx.currentTime + 0.02, this.next + gap);
+    this.lastMediaEnd = timeline?.end ?? null;
     node.start(at);
     this.next = at + buffer.duration;
     this.nodes.add(node);
@@ -105,6 +118,7 @@ export class ConversationPlayer {
     }
     this.nodes.clear();
     this.next = 0;
+    this.lastMediaEnd = null;
   }
 
   close() {

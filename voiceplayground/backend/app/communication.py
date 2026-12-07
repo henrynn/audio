@@ -1,4 +1,4 @@
-"""Foundry Voice Agent bridge. Browser audio is PCM16 mono at 24 kHz."""
+"""Shared live conversation bridge. Browser audio is PCM16 mono at 24 kHz."""
 from __future__ import annotations
 
 import asyncio
@@ -7,6 +7,7 @@ import binascii
 import contextlib
 import json
 import logging
+import math
 import re
 import struct
 import time
@@ -16,11 +17,14 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import settings
-from .config import CommunicationProvider, load_config
+from .config import CommunicationProvider, Resource, load_config
+from .communication_routes import (
+    CASCADE_VOICES, GPT_LIVE_VOICES, cascade_connection, gpt_live_connection, speech_preview, voice_live_connection,
+)
 
 router = APIRouter(prefix="/api/communication")
 log = logging.getLogger(__name__)
@@ -53,7 +57,41 @@ def _plain(value: Any) -> Any:
     return value.as_dict() if hasattr(value, "as_dict") else value
 
 
-def provider_problems(provider: CommunicationProvider) -> list[str]:
+def provider_voices(provider: CommunicationProvider) -> list[str]:
+    if provider.type == "speech_cascade":
+        return provider.voices or CASCADE_VOICES
+    if provider.type == "gpt_live":
+        return provider.voices or GPT_LIVE_VOICES
+    if provider.type == "voice_live":
+        return provider.voices or (["ava", "andrew"] if provider.voice_type == "azure-realtime-native" else CASCADE_VOICES)
+    return []
+
+
+def provider_problems(provider: CommunicationProvider, resources: dict[str, Resource] | None = None) -> list[str]:
+    if provider.type != "foundry_voice_agent":
+        resources = resources if resources is not None else load_config().resources
+        problems = []
+        required = [(provider.resource, "foundry" if provider.type == "voice_live" else "aoai")]
+        if provider.type == "speech_cascade":
+            required.append((provider.speech_resource, "speech"))
+        for name, kind in required:
+            res = resources.get(name)
+            if res is None or res.kind != kind:
+                problems.append(f"Configure a {kind} resource for {provider.label}")
+                continue
+            problems.extend(res.problems())
+            url = urlsplit(res.endpoint)
+            if url.scheme != "https" or not url.hostname or url.username or url.password or url.path.rstrip("/") or url.query or url.fragment:
+                problems.append(f"Resource '{name}' must use an HTTPS base endpoint")
+            if kind == "speech" and res.auth == "entra" and res.regional_endpoint and (not res.resource_id or not res.region):
+                problems.append(f"Resource '{name}' needs a resource_id and region for regional Speech SDK authentication")
+        if not provider.deployment or any(c in provider.deployment for c in ("<", "${")):
+            problems.append(f"Configure a deployment for {provider.label}")
+        if provider.type == "gpt_live" and any(v not in GPT_LIVE_VOICES for v in provider_voices(provider)):
+            problems.append("Use marin or cedar for GPT Live")
+        if provider.web_search and (not provider.delegation_deployment or any(c in provider.delegation_deployment for c in ("<", "${"))):
+            problems.append("Configure the GPT Live Responses deployment before enabling web search")
+        return problems
     url = urlsplit(provider.project_endpoint)
     problems = []
     if (url.scheme != "https" or not url.hostname or url.username or url.password or url.query
@@ -68,11 +106,12 @@ def provider_problems(provider: CommunicationProvider) -> list[str]:
 
 
 def _provider(provider_id: str) -> CommunicationProvider:
-    matches = [p for p in load_config().communication if p.id == provider_id]
+    cfg = load_config()
+    matches = [p for p in cfg.communication if p.id == provider_id]
     if len(matches) != 1:
         raise ValueError("Select a uniquely configured communication provider")
     provider = matches[0]
-    problems = provider_problems(provider)
+    problems = provider_problems(provider, cfg.resources)
     if problems:
         raise ValueError("; ".join(problems))
     return provider
@@ -80,7 +119,29 @@ def _provider(provider_id: str) -> CommunicationProvider:
 
 @router.get("/providers")
 def providers():
-    return [{**p.model_dump(), "problems": provider_problems(p)} for p in load_config().communication]
+    cfg = load_config()
+    return [{
+        **p.model_dump(include={"id", "label", "type", "project_endpoint", "agent_name", "experiment_group",
+                                "noise_mode", "deployment", "web_search"}),
+        "voices": provider_voices(p),
+        "problems": provider_problems(p, cfg.resources),
+    } for p in cfg.communication]
+
+
+@router.get("/voice-preview")
+async def voice_preview(provider_id: str, voice: str):
+    try:
+        provider = _provider(provider_id)
+        if provider.type != "speech_cascade" or voice not in provider_voices(provider):
+            raise ValueError("Select an Azure Speech cascade voice for preview")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    try:
+        pcm = await speech_preview(load_config().resources[provider.speech_resource], voice)
+    except Exception as error:
+        log.exception("Live Communication voice preview failed")
+        raise HTTPException(502, "Azure Speech did not generate the voice preview") from error
+    return Response(pcm, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
 
 
 class ConversationEvent(BaseModel):
@@ -91,6 +152,8 @@ class ConversationEvent(BaseModel):
     response_id: str | None = None
     latency_ms: float | None = None
     backchannel: bool = False
+    start_ms: float | None = None
+    end_ms: float | None = None
 
 
 class ConversationRecord(BaseModel):
@@ -100,6 +163,7 @@ class ConversationRecord(BaseModel):
     label: str
     variant: str
     agent_name: str
+    route: Literal["foundry_voice_agent", "speech_cascade", "voice_live", "gpt_live"] = "foundry_voice_agent"
     status: Literal["connecting", "running", "done", "error", "disconnected"] = "connecting"
     conversation_id: str | None = None
     connect_ms: float | None = None
@@ -346,6 +410,9 @@ async def apply_overrides(connection: Any, requested: dict[str, Any]) -> tuple[A
 class StartSpec(BaseModel):
     provider_id: str
     variant: str = Field("", max_length=100)
+    voice: str = Field("", max_length=100)
+    voice_live_turn: Literal["server_vad", "azure_semantic_vad"] | None = None
+    voice_live_interrupt: bool | None = None
     session_options: SessionOptions = Field(default_factory=SessionOptions)
     browser_noise_suppression: bool = True
     browser_audio_settings: dict[str, bool | None] = Field(default_factory=dict)
@@ -370,11 +437,20 @@ async def communication_ws(ws: WebSocket):
     try:
         spec = StartSpec.model_validate_json(await asyncio.wait_for(ws.receive_text(), 15))
         provider = _provider(spec.provider_id)
+        voices = provider_voices(provider)
+        if spec.voice and spec.voice not in voices:
+            raise ValueError("Select a voice configured for this provider")
+        requested = session_overrides(spec.session_options)
+        if requested and provider.type != "foundry_voice_agent":
+            raise ValueError("Foundry turn overrides are not supported by this route")
+        if provider.type != "voice_live" and (spec.voice_live_turn is not None or spec.voice_live_interrupt is not None):
+            raise ValueError("Voice Live turn settings are not supported by this route")
+        voice = spec.voice or next(iter(voices), "")
         record = ConversationRecord(
             id=time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8],
             created_at=time.time(), provider_id=provider.id, label=provider.label,
             variant=spec.variant.strip(), agent_name=provider.agent_name,
-            requested_config=session_overrides(spec.session_options),
+            route=provider.type, requested_config=requested,
             browser_audio={
                 "requested": {
                     "noiseSuppression": spec.browser_noise_suppression,
@@ -388,27 +464,44 @@ async def communication_ws(ws: WebSocket):
         )
         _save(record)
         async with contextlib.AsyncExitStack() as stack:
-            connection = await asyncio.wait_for(stack.enter_async_context(voice_connection(provider)), 45)
-            first = await asyncio.wait_for(connection.recv(), 30)
-            if event_value(first, "type") != "session.created":
-                error = event_value(first, "error")
-                raise RuntimeError(event_value(error, "message") or "Voice Agent did not create a session")
-            record.conversation_id = event_value(first, "conversation_id")
-            # session.created contains service defaults; the next update applies the Agent definition.
-            configured, pending = await receive_session_config(connection)
-            record.session_config = session_config(configured)
-            if provider.noise_mode is not None:
-                configured_input = event_value(event_value(event_value(configured, "session"), "audio"), "input")
-                verify_overrides(configured_input, {"noise_reduction": (
-                    None if provider.noise_mode == "none" else {"type": provider.noise_mode}
-                )}, "session.audio.input")
-            if record.requested_config:
-                record.session_update = session_patch(configured, record.requested_config)
-                if record.session_update:
-                    configured, buffered = await apply_overrides(connection, record.session_update)
-                    pending.extend(buffered)
-                    record.session_config = session_config(configured)
-                verify_session_options(configured, record.requested_config, spec.session_options)
+            pending = []
+            if provider.type == "foundry_voice_agent":
+                connection = await asyncio.wait_for(stack.enter_async_context(voice_connection(provider)), 45)
+                first = await asyncio.wait_for(connection.recv(), 30)
+                if event_value(first, "type") != "session.created":
+                    raise RuntimeError(service_error(first) if event_value(first, "error") else "Voice Agent did not create a session")
+                record.conversation_id = event_value(first, "conversation_id")
+                # session.created has service defaults, not the Agent definition.
+                configured, pending = await receive_session_config(connection)
+                record.session_config = session_config(configured)
+                if provider.noise_mode is not None:
+                    configured_input = event_value(event_value(event_value(configured, "session"), "audio"), "input")
+                    verify_overrides(configured_input, {"noise_reduction": (
+                        None if provider.noise_mode == "none" else {"type": provider.noise_mode}
+                    )}, "session.audio.input")
+                if record.requested_config:
+                    record.session_update = session_patch(configured, record.requested_config)
+                    if record.session_update:
+                        configured, buffered = await apply_overrides(connection, record.session_update)
+                        pending.extend(buffered)
+                        record.session_config = session_config(configured)
+                    verify_session_options(configured, record.requested_config, spec.session_options)
+            else:
+                resources = load_config().resources
+                if provider.type == "voice_live":
+                    mode = spec.voice_live_turn or "azure_semantic_vad"
+                    interrupt = spec.voice_live_interrupt is not False
+                    record.requested_config.update(voice=voice, turn_detection=mode, interrupt_response=interrupt)
+                    adapter = voice_live_connection(provider, resources, voice, mode, interrupt)
+                else:
+                    factory = cascade_connection if provider.type == "speech_cascade" else gpt_live_connection
+                    record.requested_config.update(voice=voice)
+                    adapter = factory(provider, resources, voice)
+                connection = await asyncio.wait_for(
+                    stack.enter_async_context(adapter), 45,
+                )
+                record.session_config = connection.config
+                record.conversation_id = getattr(connection, "session_id", None)
             record.connect_ms = (time.perf_counter() - started) * 1000
             started = time.perf_counter()
             record.status = "running"
@@ -428,6 +521,7 @@ async def communication_ws(ws: WebSocket):
                     item_id=event_value(event, "item_id"), response_id=event_value(event, "response_id"),
                     latency_ms=latency,
                     backchannel=backchannel,
+                    start_ms=event_value(event, "start_ms"), end_ms=event_value(event, "end_ms"),
                 )
                 record.events.append(ev)
                 await send({"type": "event", "event": ev.model_dump()})
@@ -445,6 +539,9 @@ async def communication_ws(ws: WebSocket):
                     kind = event_value(event, "type")
                     response_id = event_value(event, "response_id")
                     if kind == "input_audio_buffer.speech_started":
+                        if event_value(event, "no_interrupt"):
+                            await emit("speech_started", event)
+                            continue
                         if responding:
                             record.interruptions += 1
                         if active_response:
@@ -469,13 +566,25 @@ async def communication_ws(ws: WebSocket):
                         if not pcm:
                             continue
                         key = response_id or active_response or f"generation-{generation}"
-                        if key not in timed_responses:
+                        if provider.type != "gpt_live" and key not in timed_responses:
                             timed_responses.add(key)
                             now = (time.perf_counter() - started) * 1000
                             latency = now - speech_end if speech_end is not None else None
                             await emit("first_audio", event, latency=latency)
                         record.output_audio_ms += len(pcm) / (RATE * 2) * 1000
-                        await send(struct.pack("<I", generation) + pcm)
+                        prefix = struct.pack("<I", generation)
+                        if provider.type == "gpt_live":
+                            start, end = event.get("start_ms"), event.get("end_ms")
+                            if start is None and end is None:
+                                record.session_config["untimed_audio_frames"] = record.session_config.get("untimed_audio_frames", 0) + 1
+                                start = end = math.nan
+                            elif (not isinstance(start, (int, float)) or not isinstance(end, (int, float))
+                                  or not math.isfinite(start) or not math.isfinite(end) or not 0 <= start <= end):
+                                raise ValueError("GPT Live returned an invalid output audio timeline")
+                            prefix += struct.pack("<dd", start, end)
+                        await send(prefix + pcm)
+                    elif kind in ("user_transcript_fragment", "agent_transcript_fragment"):
+                        await emit(kind, event, event_value(event, "delta") or "")
                     elif kind == "conversation.item.input_audio_transcription.completed":
                         await emit(
                             "user_transcript", event, event_value(event, "transcript") or "",
@@ -504,7 +613,15 @@ async def communication_ws(ws: WebSocket):
                         raise RuntimeError("The agent requested a client-side function; no local tool handler is configured")
                     elif kind in ("response.mcp_call.in_progress", "response.mcp_call.completed"):
                         await emit("tool_event", event, kind)
-                raise ConnectionError("Voice Agent disconnected before the conversation was stopped")
+                    elif kind == "local_tool_unavailable":
+                        await emit("tool_event", event, "GPT Live requested delegation; no client tools are configured.")
+                    elif kind == "delegation_failed":
+                        await emit("tool_error", event, "GPT Live Responses delegation failed.")
+                    elif kind == "web_search_status":
+                        await emit("tool_event", event, f"Web search: {event['status']}")
+                if provider.type == "gpt_live" and record.status == "done":
+                    return
+                raise ConnectionError("Voice service disconnected before the conversation was stopped")
 
             async def receive_browser() -> str:
                 while True:
@@ -526,6 +643,13 @@ async def communication_ws(ws: WebSocket):
             browser_task = asyncio.create_task(receive_browser())
             service_task = asyncio.create_task(receive_service())
             tasks = [browser_task, service_task]
+
+            async def stop_pumps() -> None:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+            stack.push_async_callback(stop_pumps)
             completed, _ = await asyncio.wait(tasks, timeout=3600, return_when=asyncio.FIRST_COMPLETED)
             if not completed:
                 raise TimeoutError("Conversation reached the one-hour session limit")
@@ -533,8 +657,13 @@ async def communication_ws(ws: WebSocket):
                 service_task.result()
             record.status = browser_task.result()
             disconnected = record.status == "disconnected"
-            service_task.cancel()
-            await asyncio.gather(service_task, return_exceptions=True)
+            if provider.type == "gpt_live" and record.status == "done":
+                try:
+                    async with asyncio.timeout(8):
+                        await connection.end()
+                        await asyncio.shield(service_task)
+                except TimeoutError:
+                    raise RuntimeError("GPT Live did not confirm session close") from None
         record.duration_ms = (time.perf_counter() - started) * 1000
         _save(record)
         if not disconnected:
@@ -552,11 +681,6 @@ async def communication_ws(ws: WebSocket):
         except (WebSocketDisconnect, RuntimeError, OSError):
             disconnected = True
     finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
         if record:
             record.duration_ms = (time.perf_counter() - started) * 1000
             if record.status in ("connecting", "running"):

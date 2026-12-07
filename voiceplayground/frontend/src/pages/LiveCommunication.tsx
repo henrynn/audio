@@ -6,6 +6,14 @@ import { ConversationPlayer, defaultSessionOptions, type SessionOptions, type Co
 import "./communication.css";
 
 type State = "idle" | "connecting" | "listening" | "speaking" | "stopping";
+type Route = "speech_cascade" | "realtime" | "gpt_live";
+const routes: { id: Route; title: string; detail: string }[] = [
+  { id: "speech_cascade", title: "01 · Three-stage pipeline", detail: "Azure Speech STT → text model → Azure TTS" },
+  { id: "realtime", title: "02 · Realtime model", detail: "Azure Realtime / GPT Realtime with native or Azure voices" },
+  { id: "gpt_live", title: "03 · GPT Live", detail: "Native full-duplex audio · listens while speaking" },
+];
+const routeFor = (p?: Pick<CommunicationProvider, "type">): Route =>
+  p?.type === "speech_cascade" || p?.type === "gpt_live" ? p.type : "realtime";
 
 function settingType(value: unknown): string {
   return value && typeof value === "object" && "type" in value && typeof value.type === "string"
@@ -15,6 +23,10 @@ function settingType(value: unknown): string {
 export function LiveCommunication() {
   const [providers, setProviders] = useState<CommunicationProvider[]>([]);
   const [providerId, setProviderId] = useState("");
+  const [route, setRoute] = useState<Route>("realtime");
+  const [voice, setVoice] = useState("");
+  const [voiceLiveTurn, setVoiceLiveTurn] = useState<"server_vad" | "azure_semantic_vad">("azure_semantic_vad");
+  const [voiceLiveInterrupt, setVoiceLiveInterrupt] = useState(true);
   const [variant, setVariant] = useState("");
   const [options, setOptions] = useState<SessionOptions>(defaultSessionOptions);
   const [browserNoiseSuppression, setBrowserNoiseSuppression] = useState(true);
@@ -52,7 +64,10 @@ export function LiveCommunication() {
     api.communicationProviders().then((items) => {
       if (!alive.current) return;
       setProviders(items);
-      setProviderId(items.find((p) => !p.problems.length)?.id ?? items[0]?.id ?? "");
+      const first = items.find((p) => routeFor(p) === "realtime" && !p.problems.length)
+        ?? items.find((p) => !p.problems.length) ?? items[0];
+      setRoute(routeFor(first));
+      setProviderId(first?.id ?? "");
     }).catch((e: Error) => { if (alive.current) setError(e.message); });
     api.conversations().then((items) => { if (alive.current) setHistory(items); })
       .catch((e: Error) => { if (alive.current) setError(e.message); });
@@ -68,7 +83,32 @@ export function LiveCommunication() {
     return () => window.clearInterval(id);
   }, [state]);
 
+  const provider = providers.find((p) => p.id === providerId);
+  const choices = providers.filter((p) => routeFor(p) === route);
+  const activeVoice = provider?.voices.includes(voice) ? voice : provider?.voices[0] ?? "";
+  const [previewing, setPreviewing] = useState(false);
+  const preview = useRef<HTMLAudioElement>(null);
+
+  function choose(id: string) {
+    preview.current?.pause();
+    setProviderId(id);
+    setVoice("");
+  }
+
+  async function previewVoice() {
+    if (!provider || !activeVoice || !preview.current) return;
+    setPreviewing(true);
+    setError(null);
+    try {
+      preview.current.src = `/api/communication/voice-preview?${new URLSearchParams({ provider_id: provider.id, voice: activeVoice })}`;
+      await preview.current.play();
+    } catch {
+      if (alive.current) setError("Voice preview failed. Check the Azure Speech resource and voice.");
+    } finally { if (alive.current) setPreviewing(false); }
+  }
+
   async function start() {
+    preview.current?.pause();
     cleanup();
     const token = attempt.current;
     setError(null);
@@ -106,12 +146,13 @@ export function LiveCommunication() {
       sock.binaryType = "arraybuffer";
       timer.current = window.setTimeout(() => fail("Timed out connecting to the Voice Agent."), 150000);
       sock.onopen = () => sock.send(JSON.stringify({
-        provider_id: providerId, variant,
-        session_options: {
+        provider_id: providerId, variant, voice: activeVoice,
+        ...(provider?.type === "voice_live" ? { voice_live_turn: voiceLiveTurn, voice_live_interrupt: voiceLiveInterrupt } : {}),
+        session_options: provider?.type === "foundry_voice_agent" ? {
           ...options,
           acknowledgement_phrases: options.acknowledgement_phrases.map((p) => p.trim()).filter(Boolean),
           interruption_phrases: options.interruption_phrases.map((p) => p.trim()).filter(Boolean),
-        },
+        } : {},
         browser_noise_suppression: browserNoiseSuppression,
         browser_audio_settings: {
           noiseSuppression: handle.settings.noiseSuppression ?? null,
@@ -123,10 +164,15 @@ export function LiveCommunication() {
         if (token !== attempt.current) return;
         try {
           if (message.data instanceof ArrayBuffer) {
-            if (message.data.byteLength < 4) throw new Error("Invalid voice audio frame.");
-            const epoch = new DataView(message.data).getUint32(0, true);
-            if (epoch === generation.current) player.current?.push(message.data.slice(4));
-            setState((cur) => cur === "stopping" ? cur : "speaking");
+            const header = provider?.type === "gpt_live" ? 20 : 4;
+            if (message.data.byteLength < header) throw new Error("Invalid voice audio frame.");
+            const frame = new DataView(message.data);
+            if (ready.current && frame.getUint32(0, true) === generation.current) {
+              const timing = header === 20 ? { start: frame.getFloat64(4, true), end: frame.getFloat64(12, true) } : undefined;
+              const timeline = timing && !(Number.isNaN(timing.start) && Number.isNaN(timing.end)) ? timing : undefined;
+              player.current?.push(message.data.slice(header), timeline);
+              setState((cur) => cur === "stopping" ? cur : "speaking");
+            }
             return;
           }
           const m = JSON.parse(message.data);
@@ -183,31 +229,67 @@ export function LiveCommunication() {
     }, 15000);
   }
 
-  const provider = providers.find((p) => p.id === providerId);
   const noiseProfiles = providers.filter((p) => p.experiment_group && p.experiment_group === provider?.experiment_group);
   const running = state !== "idle";
   const transcripts = record?.events.filter((e) => ["user_transcript", "agent_transcript"].includes(e.kind)) ?? [];
+  const liveTranscript = (speaker: "user" | "agent") => record?.events
+    .filter((e) => e.kind === `${speaker}_transcript_fragment`)
+    .sort((a, b) => (a.start_ms ?? 0) - (b.start_ms ?? 0)).map((e) => e.text).join("") ?? "";
   const latencies = (r: ConversationRecord) => r.events.flatMap((e) => e.kind === "first_audio" && e.latency_ms != null ? [e.latency_ms] : []);
   const average = (values: number[]) => values.length ? ms(values.reduce((a, b) => a + b, 0) / values.length) : "—";
 
   return <section className="communication">
     <div className="topbar"><b>Live Communication</b><span className="muted small">Hands-free voice agents · one conversation at a time · A/B comparison</span></div>
+    <div className="communication-routes" role="group" aria-label="Voice architecture">
+      {routes.map((item) => <button key={item.id} className="card communication-route" type="button"
+        aria-pressed={route === item.id} disabled={running || previewing} onClick={() => {
+          setRoute(item.id);
+          const candidates = providers.filter((p) => routeFor(p) === item.id);
+          choose((candidates.find((p) => !p.problems.length) ?? candidates[0])?.id ?? "");
+        }}>
+        <b>{item.title}</b><span className="small">{item.detail}</span>
+      </button>)}
+    </div>
     <div className="layout">
       <div>
         <div className="card">
           <h2>Connection</h2>
-          <label className="field">Voice technology
-            <select value={providerId} disabled={running} onChange={(e) => setProviderId(e.target.value)}>
-              {!providers.length && <option value="">No communication providers configured</option>}
-              {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          <label className="field">{route === "speech_cascade" ? "Text model" : "Voice technology"}
+            <select value={providerId} disabled={running || previewing} onChange={(e) => choose(e.target.value)}>
+              {!choices.length && <option value="">No provider configured for this route</option>}
+              {choices.map((p) => <option key={p.id} value={p.id}>{p.label}{p.problems.length ? " (setup required)" : ""}</option>)}
             </select>
           </label>
-          {provider && <p className="small muted">{provider.agent_name}<br />{provider.project_endpoint}</p>}
+          {provider?.agent_name && <p className="small muted">{provider.agent_name}<br />{provider.project_endpoint}</p>}
+          {provider?.deployment && <p className="small muted">Deployment: <code>{provider.deployment}</code></p>}
+          {!!provider?.voices.length && <label className="field">Voice
+            <select value={activeVoice} disabled={running || previewing} onChange={(e) => {
+              preview.current?.pause();
+              setVoice(e.target.value);
+            }}>
+              {provider.voices.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </label>}
+          <audio ref={preview} hidden />
+          {provider?.type === "speech_cascade" && <button className="btn small" disabled={running || previewing || !!provider.problems.length}
+            onClick={() => void previewVoice()}>{previewing ? "Loading preview…" : "Preview voice"}</button>}
+          {provider?.type === "voice_live" && <fieldset disabled={running}>
+            <label className="field">Turn detection
+              <select value={voiceLiveTurn} onChange={(e) => setVoiceLiveTurn(e.target.value === "server_vad" ? "server_vad" : "azure_semantic_vad")}>
+                <option value="azure_semantic_vad">Smart · Azure semantic VAD</option>
+                <option value="server_vad">Basic · server VAD</option>
+              </select>
+            </label>
+            <label className="row"><input type="checkbox" checked={voiceLiveInterrupt} onChange={(e) => setVoiceLiveInterrupt(e.target.checked)} /> Allow interruptions</label>
+          </fieldset>}
+          {provider?.type === "speech_cascade" && <p className="small muted">Speech SDK silence segmentation. New speech interrupts the current reply.</p>}
+          {provider?.type === "gpt_live" && <p className="small muted">Turn-taking is native to GPT Live. Web search: {provider.web_search ? "enabled by the server; relevant context may be sent to search" : "off"}.</p>}
           {provider?.problems.map((problem) => <p className="error-box" key={problem}>{problem}</p>)}
           <label className="field">Trial label (for A/B notes, not a session override)
             <input type="text" maxLength={100} disabled={running} value={variant} onChange={(e) => setVariant(e.target.value)} placeholder="e.g. Baseline · short answers" />
           </label>
-          <p className="small muted">By default all settings are inherited from the selected Foundry Agent. Live controls never create or modify Agent versions. Dedicated turn-test providers are preconfigured copies; the original Agent remains unchanged.</p>
+          {provider?.type === "foundry_voice_agent" && <>
+          <p className="small muted">By default all settings are inherited from the selected Foundry Agent. Live controls never create or modify Agent versions.</p>
           <details className="communication-experiments">
             <summary>Session experiments · turn detection and noise reduction</summary>
             <fieldset disabled={running}>
@@ -263,14 +345,15 @@ export function LiveCommunication() {
                 </select>
               </label>
               <p className="small muted">Noise frontends cannot be changed in an active session. Isolated profiles all use server echo cancellation, including none. Headset and personal modes clean speech detection, not recognition; background speech may still appear in transcripts.</p>
-              <label className="row"><input type="checkbox" checked={browserNoiseSuppression}
-                onChange={(e) => setBrowserNoiseSuppression(e.target.checked)} />Browser noise suppression</label>
-              <p className="small muted">Disable browser noise suppression for service-noise comparisons and keep it identical across trials. Browser echo cancellation and auto gain remain requested. Reported device settings are saved; an unreported value is unknown.</p>
               <button className="btn small" onClick={() => setOptions(defaultSessionOptions)}>Reset service overrides</button>
             </fieldset>
           </details>
+          </>}
+          <label className="row"><input type="checkbox" disabled={running} checked={browserNoiseSuppression}
+            onChange={(e) => setBrowserNoiseSuppression(e.target.checked)} />Browser noise suppression</label>
+          <p className="small muted">Keep browser processing identical across trials. Echo cancellation and auto gain are requested for all routes.</p>
           <div className="row">
-            <button className="btn primary" disabled={running || !provider || !!provider.problems.length} onClick={start}>Start conversation</button>
+            <button className="btn primary" disabled={running || previewing || !provider || !!provider.problems.length} onClick={start}>Start conversation</button>
             <button className="btn" disabled={!running || state === "stopping"} onClick={stop}>{state === "connecting" ? "Cancel" : "Stop"}</button>
             <button className="btn" disabled={!ready.current || state === "stopping"} onClick={() => {
               const next = !muted; setMuted(next); mic.current?.setPaused(next);
@@ -284,7 +367,10 @@ export function LiveCommunication() {
         {record && <div className="card">
           <h2>Session diagnostics</h2>
           <p className="small">Connect {ms(record.connect_ms)} · First audio {average(latencies(record))} · timed responses: {latencies(record).length}</p>
-          <p className="small muted">First audio = backend-observed speech-stopped → first response audio. It excludes speaker playback and is not end-to-end conversational latency.</p>
+          <p className="small muted">{record.route === "gpt_live"
+            ? "GPT Live has no authoritative turn boundary; turn latency and interruption counts are not reported."
+            : record.route === "speech_cascade" ? "First audio: final STT segment → first TTS audio; excludes STT segmentation time."
+            : "First audio: service speech-stopped → first response audio; excludes browser playback."}</p>
           {record.conversation_id && <p className="small">Conversation: <code>{record.conversation_id}</code></p>}
           <pre className="communication-config">{JSON.stringify(record.session_config, null, 2)}</pre>
           <details><summary>Requested settings, sent session patch and browser audio</summary>
@@ -296,8 +382,13 @@ export function LiveCommunication() {
       </div>
       <div className="card">
         <h2>Conversation</h2>
-        {!transcripts.length && <p className="muted">Start a conversation and speak. Final user and agent transcripts appear here when emitted by the configured agent.</p>}
+        {record?.route === "gpt_live"
+          ? <p className="muted small">Continuous transcripts by speaker. Audio and speech can overlap; these are not turn boundaries.</p>
+          : !transcripts.length && <p className="muted">Start a conversation and speak to see transcripts here.</p>}
         <div className="communication-transcript" aria-live="polite">
+          {record?.route === "gpt_live" && (["user", "agent"] as const).map((speaker) => <article key={speaker}>
+            <div className="small muted">{speaker === "user" ? "You" : "Agent"}</div><p>{liveTranscript(speaker)}</p>
+          </article>)}
           {transcripts.map((event, i) => <article key={i}>
             <div className="small muted">{event.kind === "user_transcript" ? "You" : "Agent"}{event.backchannel ? " · backchannel (no interruption)" : ""} · {ms(event.t_ms)}</div>
             <p>{event.text}</p>
@@ -315,13 +406,13 @@ export function LiveCommunication() {
       <div className="communication-table"><table className="list">
         <thead><tr><th>Trial</th><th>Turn / noise settings</th><th>Status</th><th>Connect</th><th>First audio (avg)</th><th>Responses</th><th>Interruptions / backchannels</th><th>Input / output</th><th /></tr></thead>
         <tbody>{history.map((r) => <tr key={r.id}>
-          <td>{r.variant || r.label}<div className="small muted">{new Date(r.created_at * 1000).toLocaleString()}</div></td>
+          <td>{r.variant || r.label}<div className="small muted">{r.variant && `${r.label} · `}{new Date(r.created_at * 1000).toLocaleString()}</div></td>
           <td className="small">{settingType(r.session_config.turn_detection)}<div className="muted">Noise: {r.session_config.noise_reduction_reported
             ? r.session_config.noise_reduction == null ? "none" : settingType(r.session_config.noise_reduction)
             : "not reported"}</div></td>
           <td>{r.status}{r.error && <div className="error-box">{r.error}</div>}</td>
-          <td>{ms(r.connect_ms)}</td><td>{average(latencies(r))}</td><td>{r.events.filter((e) => e.kind === "first_audio").length}</td>
-          <td>{r.interruptions} / {r.events.filter((e) => e.backchannel).length}</td><td>{ms(r.input_audio_ms)} / {ms(r.output_audio_ms)}</td>
+          <td>{ms(r.connect_ms)}</td><td>{average(latencies(r))}</td><td>{r.route === "gpt_live" ? "—" : r.events.filter((e) => e.kind === "first_audio").length}</td>
+          <td>{r.route === "gpt_live" ? "—" : `${r.interruptions} / ${r.events.filter((e) => e.backchannel).length}`}</td><td>{ms(r.input_audio_ms)} / {ms(r.output_audio_ms)}</td>
           <td><button className="btn small" disabled={running} onClick={() => { setRecord(r); setError(r.error); }}>View</button></td>
         </tr>)}</tbody>
       </table></div>

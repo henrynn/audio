@@ -48,8 +48,14 @@ test("voice playback uses PCM16 at 24 kHz and barge-in stops current and queued 
   player.push(pcm);
   assert.equal(nodes[2].at, 1.02);
   assert.throws(() => player.push(new ArrayBuffer(1)), /Incomplete PCM16/);
+  player.clear();
+  player.push(pcm, { start: 5000, end: 5001 });
+  player.push(pcm, { start: 5501, end: 5502 });
+  assert.equal(nodes[3].at, 1.02, "the first service timestamp is not an initial playback delay");
+  assert.equal(nodes[4].at, nodes[3].at + pcm.byteLength / 2 / 24000 + 0.5);
   player.close();
   player.close();
   assert.equal(closed, 1);
   assert.equal(nodes[2].stopped, 1);
+  assert.equal(nodes[4].stopped, 1);
 });

@@ -16,6 +16,37 @@ communication:
     # Optional: group separately preconfigured noise profiles for the comparison selector.
     # experiment_group: my-isolated-turn-test
     # noise_mode: none
+  - id: cascade.4o-mini
+    label: gpt-4o-mini
+    type: speech_cascade
+    speech_resource: speech_main
+    resource: aoai_main
+    deployment: ${COMMUNICATION_4O_DEPLOYMENT}
+    # Optional: speech_languages: [zh-CN, en-US]; silence_ms: 500
+  - id: cascade.luna
+    label: gpt-5.6-luna
+    type: speech_cascade
+    speech_resource: speech_main
+    resource: aoai_main
+    deployment: ${COMMUNICATION_LUNA_DEPLOYMENT}
+  - id: realtime.native
+    label: Azure Realtime (native Ava / Andrew)
+    type: voice_live
+    resource: foundry_main
+    deployment: azure-realtime
+    voice_type: azure-realtime-native
+  - id: realtime.gpt
+    label: GPT Realtime 2.1 (Voice Live + Azure TTS)
+    type: voice_live
+    resource: foundry_main
+    deployment: ${COMMUNICATION_REALTIME_DEPLOYMENT}
+  - id: gpt-live.native
+    label: GPT Live 1
+    type: gpt_live
+    resource: aoai_main
+    deployment: ${COMMUNICATION_GPT_LIVE_DEPLOYMENT}
+    web_search: false
+    # delegation_deployment: ${COMMUNICATION_GPT_LIVE_RESPONSES_DEPLOYMENT}
 
 resources:
   speech_main:

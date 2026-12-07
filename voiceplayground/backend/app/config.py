@@ -58,9 +58,19 @@ class EngineConfig(BaseModel):
 class CommunicationProvider(BaseModel):
     id: str
     label: str
-    type: Literal["foundry_voice_agent"] = "foundry_voice_agent"
-    project_endpoint: str
-    agent_name: str
+    type: Literal["foundry_voice_agent", "speech_cascade", "voice_live", "gpt_live"] = "foundry_voice_agent"
+    project_endpoint: str = ""
+    agent_name: str = ""
+    resource: str = ""
+    speech_resource: str = ""
+    deployment: str = ""
+    instructions: str = "Reply briefly and in the language the user speaks."
+    voices: list[str] = Field(default_factory=list)
+    voice_type: Literal["azure-standard", "azure-realtime-native"] = "azure-standard"
+    speech_languages: list[str] = Field(default_factory=lambda: ["zh-CN", "en-US"], min_length=1, max_length=4)
+    silence_ms: int = Field(500, ge=100, le=5000)
+    delegation_deployment: str = ""
+    web_search: bool = False
     experiment_group: str | None = None
     noise_mode: Literal[
         "none", "azure_deep_noise_suppression",

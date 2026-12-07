@@ -2,6 +2,7 @@ import asyncio
 import base64
 import copy
 import json
+import math
 import struct
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -10,8 +11,110 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import communication, settings
-from app.config import CommunicationProvider, PlaygroundConfig
+from app.communication_routes import GptLive, SpeechCascade, VoiceLive, gpt_live_session
+from app.config import CommunicationProvider, PlaygroundConfig, Resource
 from app.main import app
+
+
+def test_gpt_live_search_is_server_only_and_requires_delegation_model():
+    p = CommunicationProvider(id="live", label="Live", type="gpt_live", deployment="gpt-live-1",
+                              delegation_deployment="backend")
+    assert gpt_live_session(p, "cedar")["delegation"] == {"type": "client"}
+    p.web_search = True
+    delegation = gpt_live_session(p, "cedar")["delegation"]["responses"]
+    assert delegation["model"] == "backend"
+    assert delegation["tools"] == [{"type": "web_search"}]
+    p.delegation_deployment = ""
+    with pytest.raises(ValueError, match="Responses deployment"):
+        gpt_live_session(p, "cedar")
+
+
+def test_gpt_live_bridge_preserves_media_timeline_and_final_usage(monkeypatch, tmp_path):
+    p = CommunicationProvider(id="live", label="Live", type="gpt_live", deployment="gpt-live-1", resource="aoai")
+    resource = Resource(id="aoai", kind="aoai", endpoint="https://test.openai.azure.com", auth="entra")
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(communication, "load_config", lambda: PlaygroundConfig(communication=[p], resources={"aoai": resource}))
+    sent = []
+
+    @asynccontextmanager
+    async def connect(provider, resources, voice):
+        events = asyncio.Queue()
+        events.put_nowait({"type": "session.started", "session": {
+            "id": "test-live", "model": provider.deployment, "delegation": {"type": "client"},
+            "audio": {"output": {"voice": voice}, "format": {"type": "audio/pcm", "rate": 24000}},
+        }})
+
+        class Socket:
+            async def send(self, raw):
+                event = json.loads(raw)
+                sent.append(event)
+                if event["type"] == "session.input_audio.append":
+                    events.put_nowait({"type": "session.input_transcript.delta", "delta": "hi", "start_ms": 5, "end_ms": 20})
+                    events.put_nowait({"type": "session.output_audio.delta", "delta": "AAA=", "start_ms": 120, "end_ms": 121})
+                    events.put_nowait({"type": "session.output_audio.delta", "delta": "AAA="})
+                if event["type"] == "session.close":
+                    events.put_nowait({"type": "session.closed", "usage": {"output_tokens": 2}, "reason": "close_requested"})
+
+            async def recv(self):
+                return json.dumps(await events.get())
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                return await self.recv()
+
+        adapter = GptLive(Socket(), "session.input_audio.append")
+        await adapter.start(provider, voice)
+        yield adapter
+
+    monkeypatch.setattr(communication, "gpt_live_connection", connect)
+    client = TestClient(app)
+    with client.websocket_connect("/api/communication/ws") as ws:
+        ws.send_json({"provider_id": p.id, "voice": "cedar"})
+        assert ws.receive_json()["record"]["session_config"]["voice"] == "cedar"
+        ws.send_bytes(b"\0\0")
+        fragment = ws.receive_json()["event"]
+        assert (fragment["kind"], fragment["start_ms"], fragment["end_ms"]) == ("user_transcript_fragment", 5, 20)
+        assert ws.receive_bytes() == struct.pack("<Idd", 0, 120, 121) + b"\0\0"
+        untimed = ws.receive_bytes()
+        generation, start, end = struct.unpack("<Idd", untimed[:20])
+        assert generation == 0 and math.isnan(start) and math.isnan(end) and untimed[20:] == b"\0\0"
+        ws.send_json({"type": "end"})
+        record = ws.receive_json()["record"]
+        assert record["status"] == "done"
+        assert record["session_config"]["usage"] == {"output_tokens": 2}
+        assert record["session_config"]["untimed_audio_frames"] == 1
+        assert [e["kind"] for e in record["events"]] == ["user_transcript_fragment"]
+    assert client.get("/api/communication/sessions").json()[0]["id"] == record["id"]
+    assert [event["type"] for event in sent] == ["session.start", "session.input_audio.append", "session.close"]
+
+
+@pytest.mark.asyncio
+async def test_voice_live_maps_audio_and_respects_disabled_barge_in():
+    async def events():
+        yield json.dumps({"type": "input_audio_buffer.speech_started"})
+        yield json.dumps({"type": "response.audio.delta", "delta": "AAA="})
+
+    adapter = VoiceLive(events(), "input_audio_buffer.append")
+    adapter.interrupt = False
+    speech, output = [event async for event in adapter]
+    assert speech["no_interrupt"] is True
+    assert output == {"type": "response.output_audio.delta", "delta": "AAA="}
+
+
+@pytest.mark.asyncio
+async def test_cascade_drops_already_queued_audio_on_barge_in():
+    cascade = SpeechCascade.__new__(SpeechCascade)
+    cascade.closed = cascade.speaking = False
+    cascade.turn = None
+    cascade.events = asyncio.Queue()
+    cascade.response_id = "old-turn"
+    cascade.synthesis_audio("old-turn", b"\0\0")
+    cascade.speech_started()
+    cascade.synthesis_audio("old-turn", b"\0\0")
+    assert await anext(aiter(cascade)) == {"type": "input_audio_buffer.speech_started"}
+    assert cascade.events.empty()
 
 
 def created_session(rate=24000):

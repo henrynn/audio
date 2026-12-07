@@ -14,7 +14,7 @@ dependencies = [
     "mutagen>=1.47",
     "azure-cognitiveservices-speech>=1.52",
     "numpy>=2",
-    "websockets>=13",
+    "websockets>=15",
     "sacrebleu>=2.4",
 ]
 

@@ -303,11 +303,36 @@ Tokens and speaker identifiers are not written to the report.
 
 ## Live Communication
 
-The **Live Communication** tab connects one existing Foundry Voice Agent at a time,
-initially using the `azure-ai-projects` beta realtime API. Microphone and agent playback
-use mono PCM16 at 24 kHz (50 ms input chunks). Browser audio replaces PyAudio; the server
-uses `DefaultAzureCredential` so no Azure token is sent to the browser. Run `az login`
-locally, or grant the hosting identity access to the project.
+The **Live Communication** tab compares three architectures, one microphone session
+at a time. Pick a card, a provider/model and (where supported) a voice, then start.
+
+| Route | Options | Turn behavior |
+|---|---|---|
+| Three-stage pipeline | Azure Speech STT → `gpt-4o-mini` or `gpt-5.6-luna` → Azure Speech multilingual neural Ava/Andrew; fixed sample voice preview without opening a conversation | Azure Speech silence segmentation (`silence_ms`, default 500); new speech cancels the previous reply |
+| Realtime model | Existing Foundry Voice Agents; direct Voice Live `azure-realtime` with built-in `ava` / `andrew`, or `gpt-realtime-2.1` with Azure Speech multilingual neural Ava/Andrew | Foundry settings or experiments for Agents; direct Voice Live supports Smart (Azure semantic VAD), Basic (server VAD), and an interruption switch |
+| GPT Live | `gpt-live-1`, native `marin` or `cedar`; optional managed Responses web search | Native full duplex with continuous transcript fragments, not discrete turns. No configurable VAD, meaningful per-turn latency or app-measured interruption count |
+
+Microphone and playback use mono PCM16 at 24 kHz (50 ms input chunks). The cascade
+resamples to 16 kHz for Speech recognition and by default detects `zh-CN` and
+`en-US` across segments. Keys or Entra credentials stay on the server. With Entra, run
+`az login` locally or grant the hosting identity data-plane access to each resource the
+selected provider uses, not just to the Foundry project.
+
+See [example provider and resource entries](config/engines.example.yaml). Use a
+`speech` resource for Speech SDK, `aoai` for text-model and GPT Live endpoints, and
+`foundry` for direct Voice Live. Each model needs to be available on its configured
+resource; split the example's shared resources if the models live on different ones.
+Enable GPT Live web search only by setting `web_search: true` and a compatible
+`delegation_deployment` on the GPT Live resource. This may incur tool charges and
+send relevant context to web search. With search disabled no client tools execute.
+
+First-audio metrics exclude playback time. Realtime measures from the service's
+speech-stopped event; the cascade measures from the final STT segment and excludes
+segmentation time. These metrics do not share the same starting point.
+GPT Live audio follows service time ranges when provided. Frames with no range
+play in arrival order and are counted as untimed in the saved diagnostics.
+
+### Existing Foundry Voice Agents
 
 Install the optional dependencies:
 

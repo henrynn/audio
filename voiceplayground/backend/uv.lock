@@ -2225,7 +2225,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "sacrebleu", specifier = ">=2.4" },
     { name = "uvicorn", specifier = ">=0.30" },
-    { name = "websockets", specifier = ">=13" },
+    { name = "websockets", specifier = ">=15" },
 ]
 provides-extras = ["voice", "entra"]
 
